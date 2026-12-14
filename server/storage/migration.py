@@ -1,9 +1,12 @@
-import json, shutil, time
-from server.shared import PHRASE, safe_path, lock_exclusive
-from server.storage.database import transaction
-from server.storage import schema, inspection
-from server.sync import repository
+import json
+import shutil
+import time
+
 from server.backup.snapshot import publish
+from server.shared import PHRASE, lock_exclusive, safe_path
+from server.storage import inspection, schema
+from server.storage.database import transaction
+from server.sync import repository
 
 
 def convert(db, source, target):

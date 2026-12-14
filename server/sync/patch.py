@@ -8,7 +8,7 @@ from server.shared import validate_snapshot
 
 def decode(value):
     if not isinstance(value, str):
-        raise ValueError("Expected base64 string")
+        raise TypeError("Expected base64 string")
     try:
         data = base64.b64decode(value, validate=True)
         data.decode("utf-8-sig")

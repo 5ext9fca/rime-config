@@ -1,4 +1,5 @@
-from server.identity.authentication import digest,authenticate
+from server.identity.authentication import authenticate, digest
 from server.identity.registration import register
 from server.identity.rotation import rotate
-__all__=['register','rotate','digest','authenticate']
+
+__all__ = ["authenticate", "digest", "register", "rotate"]

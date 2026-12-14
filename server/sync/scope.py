@@ -1,9 +1,12 @@
 """Per-user dictionary scope extension."""
 
+from server.errors import APIError
+from server.identity.authentication import require
+from server.shared import component, load_scope
+from server.storage.database import transaction
+
 
 def extend_scope(db, user, names, base, limit):
-    from server.shared import component
-
     if not isinstance(names, list) or not names:
         raise ValueError("Invalid dictionary list")
     for name in names:
@@ -26,16 +29,9 @@ def extend_scope(db, user, names, base, limit):
 
 
 def check(names, limit):
-    from server.errors import APIError
 
     if len(names) > limit or len({n.casefold() for n in names}) != len(names):
         raise APIError(503, "Invalid effective scope")
-
-
-from server.errors import APIError
-from server.identity.authentication import require
-from server.shared import load_scope
-from server.storage.database import transaction
 
 
 def effective(db, user, settings, scope_path):

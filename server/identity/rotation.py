@@ -1,6 +1,8 @@
-import time, hmac
-from server.identity.authentication import digest, require
+import hmac
+import time
+
 from server.errors import APIError
+from server.identity.authentication import digest, require
 from server.storage.database import transaction
 
 

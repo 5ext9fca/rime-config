@@ -1,8 +1,10 @@
-"""Persistent device rotation, per-user scope additions and managed backups."""
+"""Device token authentication and grace period checks."""
 
 import hashlib
 import hmac
 import time
+
+from server.errors import APIError
 
 
 def digest(token):
@@ -27,9 +29,6 @@ def authenticate(db, users, token, refresh=False, now=None):
         ):
             return identity, "previous"
     return None, None
-
-
-from server.errors import APIError
 
 
 def require(db, users, token, refresh=False):

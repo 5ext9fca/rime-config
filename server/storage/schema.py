@@ -1,8 +1,8 @@
 """SQLite schema initialization."""
 
 import sqlite3
-from functools import cache
 from contextlib import closing
+from functools import cache
 
 
 def initialize(db):
@@ -46,7 +46,7 @@ def signature(db):
     return {
         name: "".join(sql.lower().split())
         for name, sql in db.execute(
-            "SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"
+            "SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'"
         )
     }
 

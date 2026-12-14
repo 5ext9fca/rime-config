@@ -2,10 +2,12 @@
 
 import argparse
 import os
-from pathlib import Path
-import sys
 import sqlite3
-from server.management import devices, database, backup as backup_worker
+import sys
+from pathlib import Path
+
+from server.management import backup as backup_worker
+from server.management import database, devices
 
 
 def main(argv=None):

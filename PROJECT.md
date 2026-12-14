@@ -50,8 +50,8 @@
 | `client/resources/` | 策略、上游、暂存、差异接管、更新调度和发布事务 |
 | `client/deployment/manager.py` | 自动、手动和资源事务共用的观察清单、指纹、重试与凭据 |
 | `client/platforms/` | 通过 `platform_execution.py` 分派平台操作，含隔离建库、前端维护和后台服务 |
-| `server/app.py`、`credentials.py`、`database.py`、`scopes.py` | WSGI 接口、设备鉴权、SQLite 持久化与授权范围 |
-| `server/backups.py`、`backup_worker.py` | 完整备份套件、保留策略及独立调度 |
+| `server/app.py`、`server/api/`、`identity/`、`sync/`、`storage/` | WSGI 接口、设备鉴权、SQLite 持久化与授权范围 |
+| `server/backup/`、`server/management/` | 完整备份套件、保留策略及独立调度 |
 | `tests/` | 临时目录、模拟上游及客户端/服务端集成测试 |
 
 普通配置由外部工具直接管理实际目录，服务仅读取部署观察列表里的文件指纹。实际目录的短语与基线、HTTPS 服务端三方比较并直接同步。个人词典通过原生快照交换。
@@ -274,7 +274,7 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 
 客户端 `backup_retention.py` 只处理明确列出的状态子目录，以写入方成功发布的 `.completed/<备份名>.json` 为主要完成凭据，第三方使用 applied 日志，原生使用 success 结果。短语、远端、快照交换、第三方、原生运行与清单备份分组保留，默认 30 天、每组至少 7 份、每天一次。清理取得对应写入锁后重新观察；busy、路径异常、符号链接/重解析路径及无法确认完成的备份均不删除。远端 pending/error 状态保护相关备份，原生 unsafe/failed/running 状态保护原生组；最新原生运行单独保护。根状态、基线、冲突、凭据及实际/交换目录不在删除范围。状态目录只保存清理报告与下次执行时间；预览不写入。旧策略文件缺少 backups 字段时默认禁用，项目配置显式启用。
 
-服务端 `backup_worker.py` 由独立 Compose `backup` 容器运行（无网络、只读根目录、去除 capabilities）。每 60 秒检查调度；HTTP 状态接口及健康检查不再执行备份。应用与备份容器共享数据卷，注册配置及范围清单只读挂载；修改 bind mount 设置需同时重建两容器。数据库文件锁防止并发备份，SQLite 维护表保存成功时间和 10 分钟中断租约；原生备份过程最长 300 秒。首次切换到完整备份格式会立即生成一套，不被旧数据库单文件备份的间隔阻挡。
+服务端 `python -m server backup watch` 由独立 Compose `backup` 容器运行（无网络、只读根目录、去除 capabilities）。每 60 秒检查调度；HTTP 状态接口及健康检查不再执行备份。应用与备份容器共享数据卷，注册配置及范围清单只读挂载；修改 bind mount 设置需同时重建两容器。数据库文件锁防止并发备份，SQLite 维护表保存成功时间和 10 分钟中断租约；原生备份过程最长 300 秒。首次切换到完整备份格式会立即生成一套，不被旧数据库单文件备份的间隔阻挡。
 
 每套 `auto-<编号>` 包含 `.sqlite3`、`.settings.json`、`.scope.json` 及最后发布的 `.manifest.json`。数据库通过 SQLite backup API 复制，随后 integrity_check；配置读取前后校验未变，所有成员权限 0600，SHA-256 写入完成清单。只有完成且成员哈希匹配的套件才参与保留计数和删除；默认 30 天且至少最近 7 套。旧单文件自动备份、手工备份、升级归档及不完整/损坏套件保留，不以它们凑足最低可用备份数。备份失败保留旧套件、释放租约并记录独立失败心跳，不影响 HTTP 健康。进程中断后文件锁自动释放，租约到期后恢复。心跳在 `/data/backup-worker.json`，不包含凭据或词条。
 
@@ -418,3 +418,25 @@ docker run --rm --network none --read-only --tmpfs /tmp rime-config-test:local
 原生专项入口为 `tests/windows_native_acceptance.py`、`tests/macos_native_acceptance.py`、`tests/linux_native_acceptance.py`；输入引擎与配置专项见 `tests/windows_engine_acceptance.py`。参数用各脚本 `--help` 查询，运行库路径按本机安装传入，不硬编码其他设备路径。
 
 验收脚本仅在新建隔离目录使用合成词条，复制方案及构建资源时排除活动数据库；要求隔离标记的 worker 不能用作生产包装器。macOS 测试选择无符号链接的真实临时路径（如 `/private/tmp`），不得放宽路径保护；Lua 测试按已安装鼠须管运行库加载依赖。平台、权限或运行库缺失导致的跳过必须明确列出。
+
+## 服务端存储与隔离验收
+
+Gunicorn 从 `server.app:create_app()` 加载应用。API 层解析请求和版本，在事务提交后编码响应。GET 在同一 BEGIN 中认证和读取。写请求在读取正文前认证，在 BEGIN IMMEDIATE 内重新验证凭据。注册限频单独提交，每分钟全局 60 次。共享依赖只由 `server/shared.py` 导入，架构测试检查白名单、循环和业务模块反向依赖。
+
+SQLite WAL 的 user_version 独立于软件版本和同步 revision。结构 0 的 states.payload 在结构 1 中拆为 user_states、phrases、dictionary_owners、dictionary_snapshots 和 legacy_configuration。无短语行、SQL NULL 和空字符串分别表示缺失、删除和空文件。空设备映射有独立行。撤销和释放只改变凭据。历史配置仅用于配额、迁移和回退。授权变化不删除历史记录。
+
+PATCH 先比较用户 revision，验证短语和本设备快照，再按旧版排序 JSON（默认 ASCII 转义）计算全部状态配额。只写变化的记录，混合提交只推进一次版本。快照保存原始 Base64，服务端不合并词频。动态范围的冲突检查按用户执行。离线转换在写锁内用独立只读连接创建完整归档，逐用户重读比较，核对非业务状态表摘要、数量及完整性，提交后再检查。操作见[数据库升级与回退](server/README.md#数据库升级与回退)。
+
+### 隔离对照
+
+使用重构前提交 `417d8b8` 和新版服务在 macOS 临时目录验证。旧版生成多用户、多设备、历史配置、空映射、缺失/删除/空短语、轮换和已撤销凭据及动态授权。升级后混合提交，生成套件并恢复到另一目录，回退副本后由旧版重新读取，核对状态、凭据和 revision。另用故障注入验证删表后提交前中断可回滚。
+
+相同合成快照下分别连续执行 7 次只改短语的 PATCH，每次之前截断 WAL。写事务从 BEGIN IMMEDIATE 到提交完成，WSGI 计入完整响应生成，不含网络。表中耗时为中位数，WAL 取最大值，箭头左侧为旧版。
+
+| 快照 Base64 约占 | 写事务 ms | WSGI ms | WAL KiB |
+|---|---:|---:|---:|
+| 无快照 | 0.23 → 0.27 | 0.46 → 0.45 | 4 → 8 |
+| 1.33 MiB | 8.69 → 2.91 | 14.30 → 7.02 | 1384 → 8 |
+| 8 MiB | 51.89 → 16.26 | 80.58 → 38.84 | 8268 → 8 |
+
+小状态需写版本和短语两张表。大状态避免改写无关快照，但仍要读取完整状态、计算配额和编码授权响应。这些本机数据不预测生产延迟。Docker 验收使用独立卷、示例设置和无网络测试项目，验证非 root、双健康检查、admin 转换及重建持久化。公共 Caddy 仅检查 Compose 定义。

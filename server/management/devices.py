@@ -1,5 +1,5 @@
-from server.settings import load
 from server.identity.administration import manage
+from server.settings import load
 
 
 def execute(a, parser):

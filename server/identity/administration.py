@@ -1,4 +1,5 @@
 import secrets
+
 from server.identity.authentication import digest
 from server.shared import component
 from server.storage.database import transaction

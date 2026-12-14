@@ -1,5 +1,5 @@
-from contextlib import closing, contextmanager
 import sqlite3
+from contextlib import closing, contextmanager
 
 
 @contextmanager

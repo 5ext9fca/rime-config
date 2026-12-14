@@ -1,7 +1,9 @@
-import json, base64
+import base64
+import json
+
+from server.shared import PHRASE, component, validate_snapshot
 from server.storage import schema
 from server.sync import repository
-from server.shared import component, validate_snapshot, PHRASE
 
 
 def unique(pairs):
@@ -18,7 +20,7 @@ def read(db, user, version):
         "SELECT revision,payload FROM states WHERE user=?", (user,)
     ).fetchone()
     if not isinstance(payload, str):
-        raise ValueError("Invalid payload")
+        raise TypeError("Invalid payload")
     return revision, json.loads(payload, object_pairs_hook=unique)
 
 
@@ -38,6 +40,8 @@ def validate(revision, state):
     ):
         raise ValueError("Invalid state")
     for name, value in state["configuration"].items():
+        if not isinstance(name, str):
+            raise TypeError("Invalid configuration key")
         name.encode()
         if value is not None:
             if not isinstance(value, str):
@@ -46,10 +50,10 @@ def validate(revision, state):
     for owner, entries in state["dictionaries"].items():
         component(owner)
         if not isinstance(entries, dict):
-            raise ValueError("Invalid owner")
+            raise TypeError("Invalid owner")
         for name, value in entries.items():
             if not isinstance(value, str):
-                raise ValueError("Invalid snapshot")
+                raise TypeError("Invalid snapshot")
             validate_snapshot(base64.b64decode(value, validate=True), owner, name)
 
 
@@ -67,13 +71,23 @@ def inspect(db):
         ).fetchone()
     ):
         raise ValueError("Ambiguous phrase")
+    for user, device in db.execute("SELECT user,device FROM credentials"):
+        component(user)
+        component(device)
+    for user, name in db.execute("SELECT user,name FROM dictionary_scopes"):
+        component(user)
+        component(name)
+        if ".userdb" in name.casefold():
+            raise ValueError("Invalid dictionary grant")
+    for (user,) in db.execute("SELECT user FROM enrollment"):
+        component(user)
     for user in users(db, version):
         validate(*read(db, user, version))
     counts = {
         table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
         for table in schema.expected(version)
     }
-    return dict(version=version, counts=counts, integrity="ok")
+    return {"version": version, "counts": counts, "integrity": "ok"}
 
 
 def metadata_digest(db):

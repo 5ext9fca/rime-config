@@ -1,1 +1,3 @@
-from server.storage.schema import initialize as initialize
+from server.storage.schema import initialize
+
+__all__ = ["initialize"]

@@ -1,8 +1,12 @@
-from server.backup.manifest import file_hash, backup_entry
-from server.shared import atomic_write, load_scope
+import json
+import os
+import sqlite3
+import time
 from contextlib import closing
-import time, json, sqlite3, os
 from pathlib import Path
+
+from server.backup.manifest import backup_entry, file_hash
+from server.shared import atomic_write, load_scope
 
 
 def publish(database, root, settings_path, now):
@@ -31,7 +35,11 @@ def publish(database, root, settings_path, now):
                 raise TimeoutError("Backup exceeded time budget")
 
         with (
-            closing(sqlite3.connect(database)) as source,
+            closing(
+                sqlite3.connect(
+                    Path(database).resolve().as_uri() + "?mode=ro", uri=True
+                )
+            ) as source,
             closing(sqlite3.connect(temp)) as dest,
         ):
             source.backup(dest, pages=256, progress=progress)

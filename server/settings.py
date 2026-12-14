@@ -1,5 +1,7 @@
-import os, json
+import json
+import os
 from pathlib import Path
+
 from server.shared import component, load_scope
 
 

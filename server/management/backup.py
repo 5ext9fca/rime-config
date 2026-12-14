@@ -1,4 +1,7 @@
-import signal, threading, json
+import json
+import signal
+import threading
+
 from server.backup.scheduler import healthy
 from server.backup.service import tick
 
@@ -23,7 +26,7 @@ def execute(args, parser):
                 print(json.dumps(result), flush=True)
             if once:
                 return 0
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - redact failures and retry on the next poll
             print(
                 json.dumps({"status": "failed", "error_type": type(exc).__name__}),
                 flush=True,

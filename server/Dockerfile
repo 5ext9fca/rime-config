@@ -9,6 +9,7 @@ COPY server/ /app/server/
 USER 10001:10001
 
 FROM base AS test
+ENV HOME=/tmp/rime-test-home
 COPY tests/ /app/tests/
 
 COPY sync-manifest.json third-party.json paths.json native-sync.json automation.json /app/

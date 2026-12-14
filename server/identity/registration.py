@@ -1,6 +1,7 @@
 import time
-from server.identity.authentication import digest
+
 from server.errors import APIError
+from server.identity.authentication import digest
 from server.storage.database import transaction
 
 
@@ -39,8 +40,7 @@ def enroll(path, user, token, payload):
 
 
 def register(db, user, payload):
-    from server.shared import valid_token
-    from server.shared import component
+    from server.shared import component, valid_token
 
     if set(payload) != {"device", "token"}:
         raise ValueError()

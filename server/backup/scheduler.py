@@ -1,7 +1,8 @@
-import time, json
-from pathlib import Path
-from server.storage.database import transaction
+import json
+import time
+
 from server.settings import load
+from server.storage.database import transaction
 
 
 def settings(path):

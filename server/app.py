@@ -1,5 +1,5 @@
-from server.settings import load
 from server.api.application import application
+from server.settings import load
 from server.storage.schema import prepare
 
 

@@ -1,8 +1,12 @@
-import sqlite3
-from unittest.mock import patch
-from test_server_remote import ServerFixture
-from server.app import create_app
 import json
+import sqlite3
+from contextlib import closing
+from unittest.mock import patch
+
+from test_server_remote import ServerFixture, encoded, snapshot
+
+from server.app import create_app
+from server.storage import inspection, migration, schema
 
 
 class Regression(ServerFixture):
@@ -32,11 +36,6 @@ class Regression(ServerFixture):
         self.assertEqual(len(calls), 1)
 
 
-from contextlib import closing
-from server.storage import migration, schema, inspection
-from test_server_remote import encoded, snapshot
-
-
 class Migration(ServerFixture):
     def test_roundtrip(self):
         path = self.root / "state.sqlite3"
@@ -62,7 +61,7 @@ class Migration(ServerFixture):
                         "hx" if i == 3 else f"off{i}",
                         i,
                         json.dumps(
-                            dict(configuration=config, dictionaries={"empty": {}})
+                            {"configuration": config, "dictionaries": {"empty": {}}}
                         ),
                     ),
                 )
@@ -103,3 +102,143 @@ class Migration(ServerFixture):
                 self.assertEqual(
                     inspection.read(db, f"off{i}", 0)[1]["configuration"], config
                 )
+
+
+class Transactions(ServerFixture):
+    def test_failed_commit_rolls_back_registration(self):
+        from server.identity.authentication import digest
+
+        connect = sqlite3.connect
+        with closing(connect(self.root / "state.sqlite3")) as db, db:
+            db.execute("INSERT INTO enrollment VALUES(?,?)", ("hx", digest("x" * 40)))
+
+        class Broken(sqlite3.Connection):
+            def __exit__(self, *args):
+                if self.execute(
+                    "SELECT 1 FROM credentials WHERE device='new'"
+                ).fetchone():
+                    self.rollback()
+                    raise sqlite3.OperationalError("commit failed")
+                return super().__exit__(*args)
+
+        with patch(
+            "sqlite3.connect", lambda *a, **kw: connect(*a, **kw, factory=Broken)
+        ):
+            self.assertEqual(
+                self.call(
+                    "POST",
+                    {"device": "new", "token": "n" * 48},
+                    "x",
+                    "/rime/v1/devices/register",
+                )[0],
+                503,
+            )
+        self.assertEqual(
+            self.call(headers={"HTTP_AUTHORIZATION": "Bearer " + "n" * 48})[0], 401
+        )
+
+    def test_parallel_registration_and_cas(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from server.identity.authentication import digest
+
+        with closing(sqlite3.connect(self.root / "state.sqlite3")) as db, db:
+            db.execute("INSERT INTO enrollment VALUES(?,?)", ("hx", digest("x" * 40)))
+
+        def register(token):
+            return self.call(
+                "POST",
+                {"device": "new", "token": token * 48},
+                "x",
+                "/rime/v1/devices/register",
+            )[0]
+
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(register, "mn")), [200, 409])
+            self.assertEqual(
+                sorted(
+                    pool.map(
+                        lambda key: self.upload(
+                            0, {"custom_phrase.txt": encoded(key)}, device=key
+                        )[0],
+                        "ab",
+                    )
+                ),
+                [200, 409],
+            )
+
+    def test_only_changed_rows(self):
+        def data(owner):
+            return {"rime_ice": encoded(snapshot(owner).decode())}
+
+        self.assertEqual(self.upload(0, {}, data("a"))[0], 200)
+        self.assertEqual(self.upload(1, {}, data("b"), "b")[0], 200)
+        with closing(sqlite3.connect(self.root / "state.sqlite3")) as db, db:
+            db.execute(
+                "CREATE TRIGGER guard BEFORE UPDATE ON dictionary_snapshots WHEN OLD.device='b' BEGIN SELECT RAISE(ABORT,'unrelated write'); END"
+            )
+            self.assertEqual(self.upload(2, {"custom_phrase.txt": ""})[0], 200)
+            changed = {"rime_ice": encoded(snapshot("a").decode() + "\n")}
+            self.assertEqual(self.upload(3, {}, changed)[0], 200)
+            db.execute(
+                "CREATE TRIGGER no_revision BEFORE UPDATE ON user_states BEGIN SELECT RAISE(ABORT,'repeated write'); END"
+            )
+            self.assertEqual(self.upload(4, {}, changed)[1]["revision"], 4)
+
+    def test_effective_limit_and_recovery(self):
+        self.settings.update(auto_expand_dictionaries=True, max_dictionaries=1)
+        self.settings_path.write_text(json.dumps(self.settings))
+        self.app = create_app(self.settings_path)
+
+        def extend(names):
+            return self.call(
+                "POST", {"names": names}, route="/rime/v1/scope/dictionaries"
+            )[0]
+
+        self.assertEqual(extend(["rime_ice", "rime_ice"]), 200)
+        self.assertEqual(extend(["extra"]), 400)
+        with closing(sqlite3.connect(self.root / "state.sqlite3")) as db, db:
+            db.execute("INSERT INTO dictionary_scopes VALUES('hx','extra')")
+        self.assertEqual(extend(["extra"]), 503)
+        self.assertEqual(self.upload()[0], 503)
+        self.assertEqual(self.call(device="c")[0], 200)
+        self.settings["max_dictionaries"] = 2
+        self.settings_path.write_text(json.dumps(self.settings))
+        self.app = create_app(self.settings_path)
+        self.assertEqual(self.call()[0], 200)
+
+    def test_global_rate_limit(self):
+        def attempt():
+            return self.call("POST", {}, route="/rime/v1/devices/register")[0]
+
+        with patch("server.identity.registration.time.time", return_value=1000):
+            self.assertEqual([attempt() for _ in range(60)], [401] * 60)
+            self.assertEqual(attempt(), 429)
+        with patch("server.identity.registration.time.time", return_value=1060):
+            self.assertEqual(attempt(), 401)
+
+    def test_unknown_schema_rejected(self):
+        path = self.root / "state.sqlite3"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE unknown(x)")
+        with self.assertRaises(schema.SchemaError):
+            migration.run(path, self.settings_path, 0)
+        self.assertEqual(self.call(route="/healthz")[0], 503)
+        self.assertFalse((self.root / "migration-archives").exists())
+
+    def test_changed_config_invalidates_backup(self):
+        from server.backup.service import tick
+        from server.shared import load_scope
+
+        def change(path):
+            scope = load_scope(path)
+            path.write_bytes(path.read_bytes() + b" ")
+            return scope
+
+        with (
+            patch("server.backup.snapshot.load_scope", change),
+            self.assertRaises(ValueError),
+        ):
+            tick(self.settings_path)
+        self.assertFalse(list((self.root / "backups").glob("*.manifest.json")))
+        self.assertEqual(tick(self.settings_path)["status"], "success")

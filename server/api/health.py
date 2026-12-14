@@ -1,7 +1,7 @@
-from server.storage.database import transaction
-from server.storage.schema import current, expected, SchemaError
-from server.shared import INFO
 from server.errors import APIError
+from server.shared import INFO
+from server.storage.database import transaction
+from server.storage.schema import SchemaError, current, expected
 
 
 def health(path):

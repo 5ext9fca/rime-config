@@ -14,7 +14,7 @@ test -e settings.json || cp settings.example.json settings.json
 test -e .env || cp .env.example .env
 ```
 
-新部署在 settings.json 的 users 中填写用户 ID 列表。已有部署先核对下方版本要求并备份。
+新部署在 settings.json 的 users 中填写用户 ID 列表。已有部署先核对下方版本要求并备份，再按[数据库升级与回退](#数据库升级与回退)操作。
 
 数据库及清单路径使用示例中的容器路径。客户端和服务端均读取各自的 `sync-manifest.json`；客户端请求的有效范围必须是服务端允许范围的子集。修改静态范围后同步两端清单并重建容器；动态词典扩展见下文。
 
@@ -107,6 +107,37 @@ docker compose ps
 
 单文件 bind mount 可能保留旧 inode，不能仅 restart。修改服务代码时使用 `docker compose up -d --build app backup`。两容器分别检查健康，不以 HTTP 健康代替备份服务健康。
 
+## 数据库升级与回退
+
+首次安装直接创建结构 1。已有 JSON 状态库为结构 0，新版应用遇到它会停止启动。以下命令在 `server/` 中执行。先保存旧版代码和镜像引用，暂停客户端同步，确认备份可用。共用镜像的 `admin` 仅显式运行，无网络，使用同一数据卷和只读配置。
+
+```bash
+docker compose build app
+docker compose stop app backup
+docker compose run --rm --no-deps admin python -m server database status
+docker compose run --rm --no-deps admin python -m server database migrate --dry-run
+docker compose run --rm --no-deps admin python -m server database migrate
+docker compose up -d --force-recreate app backup
+docker compose ps
+```
+
+逐步检查退出码。status 校验结构、完整性、外键和用户数据并报告各表数量。预览检查源库及可用空间，不转换或生成归档。执行转换前要求可用空间至少为数据库页总大小的四倍。结构未知、校验失败或锁冲突时保持停服，核对配置、空间、数据卷和归档后再试。命令可在末尾加 `--settings 路径`，默认读取 `RIME_SETTINGS` 或 `/config/settings.json`。
+
+实际转换与自动备份共用文件锁，即使关闭周期备份也会在数据库旁的 `migration-archives/` 发布转换前的完整套件。这里默认位于 `/data/migration-archives/`，不参与自动清理。重复执行已达到目标版本的命令只检查。事务中断后先运行 status 确认实际版本和完整性。
+
+如需恢复旧版服务，仍使用新版 admin 执行以下命令。
+
+```bash
+docker compose stop app backup
+docker compose run --rm --no-deps admin python -m server database rollback --dry-run
+docker compose run --rm --no-deps admin python -m server database rollback
+docker compose run --rm --no-deps admin python -m server database status
+```
+
+确认版本 0、完整性正常后再切换到原来的镜像和 Compose 定义并重建 app、backup。回退从当前数据重建旧表，保留升级后的提交和凭据变化。直接覆盖升级前副本会丢失后续写入。
+
+静态词典名与用户动态授权完全同名时去重。新申请大小写冲突或合并超限返回 400。已有授权因配置变化冲突或超限时，该用户的状态读写和扩展返回 503。核对清单大小写和 `max_dictionaries`，修正后重建容器。无需删除授权或快照。
+
 ## 维护与备份
 
 Compose 使用 `python -m server backup watch` 调度，单次检查用 `python -m server backup run`。watch 和 health 支持 --poll-seconds，默认 60 秒。所有运维子命令均可在末尾指定 --settings。升级时同时重建 app 和 backup，旧模块命令已移除。
@@ -125,13 +156,15 @@ docker compose logs --tail=20 backup
 
 只清理完成且成员哈希正确的套件，默认超过 30 天且不在最新 7 套内才删除。手工/升级备份、旧单文件备份及不完整或损坏套件保留。`/data/backup-worker.json` 记录检查及成功时间；中断租约最多 10 分钟后到期重试。备份失败不删除旧套件，不代表 HTTP 服务必然故障。
 
-复制备份到宿主私有目录时，按同一完成清单复制整套文件并复核哈希，不只复制数据库。SQLite 中身份、动态范围、版本和状态必须整体恢复，不能仅恢复 `states` 表。当前不提供异机备份或恢复向导。
+副本已清除运行租约，可在恢复后立即执行强制备份。历史清理失败记入 `cleanup_error`，已验证的套件仍算成功。心跳有效期为 `max(180, 3 × poll_seconds)` 秒。启用备份时，最近成功时间还须在 `interval_seconds + 600 + poll_seconds` 秒内，持续 busy 超期也会告警。禁用时仅接受新鲜的 disabled 心跳。HTTP 健康检查只验证应用和数据库，不清理日志。
+
+复制备份到宿主私有目录时，按同一完成清单复制整套文件并复核哈希，不只复制数据库。SQLite 中身份、动态范围、版本和状态必须整体恢复，不能仅恢复短语或词典表。当前不提供异机备份或恢复向导。
 
 ### 人工恢复
 
 1. 在隔离目录先验证整套成员哈希、SQLite 完整性，以及对应设置、范围和轮换凭据能否恢复预期用户状态。
 2. 停止客户端同步和服务端 app/backup，归档原数据卷及设置。按实际 `settings.json` 的数据库路径恢复，处理旧 WAL/SHM，保持容器 UID/GID 10001 所需权限；同时核对对应设置和范围。
-3. 重建 app/backup，分别检查健康，再核对用户版本、配置、词典及认证。客户端发现服务端版本回退时应停止；先核对保留的数据，再归档旧基线并使用新状态目录恢复同步，不直接清空状态绕过保护。
+3. 用 admin 运行 database status。旧版备份若为结构 0，先按上文迁移，再重建 app/backup，分别检查健康，再核对用户版本、配置、词典及认证。客户端发现服务端版本回退时应停止；先核对保留的数据，再归档旧基线并使用新状态目录恢复同步，不直接清空状态绕过保护。
 
 不要在数据库写入时直接复制单独的主文件。`docker compose down` 保留数据卷；`down -v` 会删除个人数据，不用于常规维护。隔离副本恢复通过不能描述为生产灾难切换已经验证。
 
