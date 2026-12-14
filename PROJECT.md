@@ -32,19 +32,24 @@
 | --- | --- |
 | `rime-sync`、`client/cli.py` | 入口与参数解析；执行交给 application 层 |
 | `client/application/runtime.py`、`workflow.py` | 初始化、周期循环与工作流编排 |
+| `client/application/context.py`、`planning.py` | 每轮读取配置并组装依赖，预览与执行共用计划生成逻辑 |
+| `client/application/stages.py`、`execution.py` | 业务结果映射、阶段分派、依赖处理及结果发布 |
 |  `client/core/plans.py` | 版本化计划契约 |
 | `client/config/paths.py` | 跨平台目录发现与私有路径记忆 |
-| `client/services/service.py` | 跨平台服务入口，systemd / launchd 用户服务管理 |
+| `client/services/service.py` | 跨平台服务入口，`definition.py` 构建持续参数和定义，`unix_service.py` 管理 systemd / launchd |
 | `client/platforms/windows/windows_service.py`、`client/platforms/windows/windows_service.ps1` | Windows 当前用户计划任务的注册、查询、卸载与恢复 |
 | `client/platforms/windows/windows_runner.py` | pythonw 后台入口与 UTF-8 日志 |
 | `client/storage/file_lock.py`、`client/platforms/windows/windows_security.py` | 跨进程文件锁及 Windows 私有文件 ACL |
-| `client/config/identity.py` | 安装 ID 与设备令牌初始化 |
-| `client/core/scope.py` | 短语及词典范围校验 |
-| `client/application/cloud_sync.py` | 云同步事务、版本提交、响应丢失恢复与冲突留存 |
+| `client/config/identity.py` | 安装 ID 和私有设备身份读取 |
+| `client/core/manifest.py`、`client/config/manifest.py` | 纯范围校验与清单读取，`core/scope.py` 保留服务端导入接口 |
+| `client/sync/cloud.py`、`phrase.py`、`journal.py` | 云同步事务、短语合并和回滚、待提交证明及基线 |
+| `client/sync/registration.py`、`token_refresh.py`、`authorization.py` | 设备注册、令牌轮换及授权范围核对 |
 | `client/core/merge.py`、`client/transport/` | 纯三方比较、HTTPS 传输和协议编解码 |
-| `client/application/dictionaries.py` | 原生个人词典快照交换与应用钩子 |
-| `client/maintenance/native_sync.py`、`client/platforms/windows/weasel_sync.py` | 跨平台全量范围补齐、完成凭据、Windows 原生 /sync 与恢复检查 |
-| `client/providers/third_party.py` | 第三方词典下载、校验与刷新 |
+| `client/sync/exchange.py`、`snapshots.py` | 原生个人词典快照交换与应用钩子 |
+| `client/native/`、`client/platforms/windows/weasel_sync.py` | 跨平台全量范围补齐、完成凭据、Windows 原生 /sync 与恢复检查 |
+| `client/resources/` | 策略、上游、暂存、差异接管、更新调度和发布事务 |
+| `client/deployment/manager.py` | 自动、手动和资源事务共用的观察清单、指纹、重试与凭据 |
+| `client/platforms/` | 通过 `platform_execution.py` 分派平台操作，含隔离建库、前端维护和后台服务 |
 | `server/app.py`、`credentials.py`、`database.py`、`scopes.py` | WSGI 接口、设备鉴权、SQLite 持久化与授权范围 |
 | `server/backups.py`、`backup_worker.py` | 完整备份套件、保留策略及独立调度 |
 | `tests/` | 临时目录、模拟上游及客户端/服务端集成测试 |
@@ -115,7 +120,7 @@ init 读取真实 installation_id，验证 HTTPS 地址，通过统一注册令�
 
 ## 合并、删除与恢复
 
-比较基线、本地和服务端短语。首次两端内容不同或双方分别修改且结果不同时保存冲突副本。检查并手工合并后用 `sync --resolve local` 提交，或用 `sync --resolve remote` 备份后接受远端。用 JSON null 传播删除，不能由远端字段缺失推断删除。服务端按用户版本执行 CAS，竞争或响应丢失后重新拉取。
+比较基线、本地和服务端短语。首次两端内容不同或双方分别修改且结果不同时保存冲突副本。检查并手工合并后用 `sync --resolve local` 提交，或用 `sync --resolve remote` 备份后接受远端。用 JSON null 传播删除，不能由远端字段缺失推断删除。服务端按用户版本执行 CAS，竞争或响应丢失后重新拉取。客户端逐项核对 PATCH 响应中的短语与本设备词典，短语删除必须显式确认 null。确认缺失或不一致时保留 pending 与旧基线。
 
 升级前私有备份旧源文件和同步状态。旧的普通配置待提交记录会阻止同步，须人工核对后单独归档旧配置部分。保留设备绑定、短语、词典和版本记录。冲突选边只作用于短语。
 
@@ -169,7 +174,7 @@ third-party.json 仅支持 v2， 使用明确文件清单，按平台选择前�
 
 工作流 v7 在第三方阶段检查、暂存并处理接管。review 和 approved 绑定版本、目标、策略及文件前后指纹。cold_word_drop 的 *_words.lua 仅缺失时初始化。上游变更需维护本地清单。观察文件、个人补丁、短语、运行数据始终排除，清单缩小不删除文件。
 
-在 third-party 状态目录保存 cache、schedule.json、backups 和 transaction.json。空闲并持有维护锁后复核资源，逐文件备份替换，部署成功且指纹一致才写 receipt.json。失败恢复原文件并重新部署，未完成事务优先恢复，遇到并发修改停止。部署阶段复用成功指纹。更新未启用或尚未到期时保留原资源。
+在 third-party 状态目录保存 cache、schedule.json、backups 和 transaction.json。恢复和发布统一按资源写锁、前端维护锁、部署锁的顺序进入，争用时不阻塞等待。空闲并持有维护锁后复核资源，逐文件备份替换，部署成功且指纹一致才写 receipt.json。失败恢复原文件并重新部署，未完成事务优先恢复，遇到并发修改停止。部署阶段复用成功指纹。更新未启用或尚未到期时保留原资源。
 
 ## 自动学习个人词典
 
@@ -211,12 +216,12 @@ Windows 与 Unix 使用平台原生全量同步语义。新部署可用 `--nativ
 - `native-all/schedule.json` 在原生调用前持久化尝试时间和输出隔离标记，成功后保存完成时间及变化指纹。进程重启、云同步失败重试和 `sync` 都不清除限频。缺少调度状态且存在历史执行结果时停止。
 - 指纹包含活跃数据库文件的路径、大小、修改时间以及各设备快照的内容哈希；不读取或复制活动数据库。没变化则跳过。输入法可能尚有内存中的学习数据，因此一小时到期后仍安排导出，但不会绕过最小间隔或空闲门槛。
 - Windows 使用 `GetLastInputInfo` 检查当前会话键鼠空闲时间。30 秒是输入活动门槛，不是对应用未提交预编辑内容的检测。Unix 内置入口使用平台 IdleProvider，自定义包装器按传入阈值判断会话空闲；不假定跨桌面通用 API。
-- 接收的新快照保存在原生同步目录，变化指纹一直保留待处理信号，直到成功原生处理后更新。等待期间短语同步及既有安全快照传输继续。原生调用失败当轮停止提交；随后限频等待的云轮次可处理短语，但不发布失败/中断留下的词典输出。
+- 接收的新快照保存在原生同步目录，变化指纹一直保留待处理信号，直到成功原生处理后更新。等待期间短语同步及既有安全快照传输继续。原生调用失败当轮停止提交；随后限频等待的云轮次可处理短语，但不发布失败/中断留下的词典输出。HTTPS 和共享目录都在 native.lock 下复核发布许可并读取同一批快照字节。同一状态目录中切换到纯快照模式仍遵守 unsafe 隔离，缺少调度文件且已有执行记录时也暂停发布。
 - `native-all/application.json` 及远端基线中的 `dictionary_application` 记录 `status`（success/deferred/unchanged/failed）、原因和 `last_success_at`。`latest.json` 保留实际原生调用结果；模式为 `native-all` 本身不能证明本轮已导入。
 
 ### 范围与失败处理
 
-- `native_sync.py` 每轮扫描实际目录中的用户数据库名称和原生 `sync/` 下所有设备的 `*.userdb.txt`。校验元数据及路径，拒绝重解析路径、大小写冲突和残留 `.temp.userdb` 等异常数据库。
+- `native/scope.py` 通过 `storage/inventory.py` 每轮扫描实际目录中的用户数据库名称和原生 `sync/` 下所有设备的 `*.userdb.txt`。校验元数据及路径，拒绝重解析路径、大小写冲突和残留 `.temp.userdb` 等异常数据库。
 - 把发现的词典名追加到 `sync-manifest.json`，先备份旧清单；不删除已有名称，不强制开启被禁用的词典同步，dry-run 仅显示计划。清单在扫描期间变化时停止，避免覆盖并发编辑。
 - HTTPS 请求先确认服务端允许完整范围，再接收快照和执行原生命令；服务端缺项时报告具体名称并停止，需维护者对齐服务端清单后重建容器。若服务端明确启用按用户动态词典扩展，客户端可按下文 API 申请追加并重新 GET 核对；不能自行扩大静态配置范围。
 - 调用前后再次检查范围；运行期间出现新词典时补齐清单并停止本轮上传。内置全量同步须先安全初始化清单内远端独有词典，再执行前端全量同步；自定义包装器未处理的新名称仍报告尚未导入，不把复制成功计为合并成功。
@@ -277,7 +282,7 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 
 ## 自动系统服务注册
 
-入口为 `rime-sync service install|uninstall|status`，实现集中在 `client/services/service.py`。操作用户级服务，不申请系统管理员权限。Windows 原生走当前用户计划任务分支；Ubuntu 走 Linux systemd 分支；macOS 走 launchd 分支。
+入口为 `rime-sync service install|uninstall|status`，入口为 `client/services/service.py`，持续参数和服务定义位于 `client/services/definition.py`。操作用户级服务，不申请系统管理员权限。Windows 原生走当前用户计划任务分支；Ubuntu 走 Linux systemd 分支；macOS 走 launchd 分支。
 
 - Windows：`client/platforms/windows/windows_service.py` 将 JSON 载荷编码后交给 `windows_service.ps1`，通过 ScheduledTasks 注册 `rime-config-<当前用户 SID>`。Interactive 登录类型、Limited 权限、该用户登录触发，无需密码或令牌进入任务定义。采用 IgnoreNew、无执行时限、电池供电继续运行、失败每分钟重试（最多 999 次），并增加每分钟重复触发器，补偿实机中 RestartOnFailure 未触发的情况；运行中忽略新触发。原生 `pythonw.exe` 直接运行 `windows_runner.py`，在同一任务进程运行客户端并捕获 UTF-8 日志，停止任务即停止客户端。安装先离线预检查，更新前导出旧 XML；失败恢复旧定义与原运行状态，新安装失败删除新任务；无管理标记的任务拒绝覆盖及卸载。查询和卸载不依赖项目同步配置。预览不访问任务计划程序。
 - Windows 日志为 `%LOCALAPPDATA%\rime-config\logs\service.log`；启动时若超过 10 MiB 保留一个 `.1` 文件，运行中不轮转。计划任务是登录会话内的自动运行机制，不是 SCM 系统服务，用户未登录时不运行。安装成功不等于同步已成功。
@@ -299,6 +304,7 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 
 - `client/core/plans.py` 只生成、校验纯数据计划；禁止文件、网络和平台副作用。纯合并、HTTP 传输模块不得依赖前端，服务端不得依赖客户端编排，底层模块不得反向导入 CLI。
 - 根入口 `rime-sync` 经 `client/cli.py`、`application/runtime.py` 和 `workflow.py` 编排；平台副作用由 `platforms/platform_execution.py` 分派。服务迁移须保留设备私有身份、原持续参数、备份和同步基线，不继续引用已移除的 `client/sync.py`。
+- `tests/test_architecture.py` 通过 AST 检查模块依赖，包含函数内导入。业务模块不能回引应用编排或平台实现，纯规则不访问文件和网络。Windows 后台入口可加载 CLI。
 - 计划顶层固定为 `kind/version/platform/steps`，步骤固定为 `id/action/reason/requires/details`。依赖只引用前置步骤；未知版本、动作、平台或非法依赖必须在执行前拒绝。
 
 | 计划 | 版本与动作 | 约束 |

@@ -1,327 +1,35 @@
-"""One observed workflow transaction; no persistent polling loop."""
+"""Compose one cycle. No business state or platform-specific decisions live here."""
 
-import contextlib
 import json
-import subprocess
-import sys
-from client.core.manifest import PHRASE
-from client.storage.filesystem import atomic_write
+
+from client.application.context import observe
+from client.application.execution import execute_workflow
+from client.application.planning import plan_cycle
+from client.application.stages import (
+    cleanup_handlers,
+    personal_handlers,
+    resource_handlers,
+)
+from client.core.plans import dumps
 from client.storage.config_paths import safe_path
-from client.config.paths import existing_target
-from client.config.identity import load_identity
+from client.storage.filesystem import atomic_write
 
 
 def run_cycle(
     args, target, state, device_config_path, force_refresh, force_remote, resolution
 ):
-    existing_target(target)
-    from client.config.manifest import load_scope
-
-    project_scope = load_scope(args.sync_config)
-    config_scope = project_scope["configuration"]
-    dictionary_scope = project_scope["dictionaries"]
-    scope = config_scope["files"]
-    from client.config.automation import load as load_automation
-
-    automation = load_automation(args.automation_config)
-    if args.watch and not args.dry_run and automation["logs"]["enabled"]:
-        from client.maintenance.logs import DailyLog
-
-        if not isinstance(sys.stdout, DailyLog):
-            sys.stdout = sys.stderr = DailyLog(state / "logs", automation["logs"])
-        else:
-            sys.stdout.policy = automation["logs"]
-    from client.resources.policy import load_config, RefreshError
-
-    third_party_config = load_config(
-        args.third_party_config, scope + automation["deployment"]["watch_files"]
-    )
-    from client.transport.http_transport import load_remote
-    from client.sync.cloud import synchronize
-    from client.transport.remote_errors import RemoteError
-
-    remote_config = (
-        {"enabled": False} if args.third_party_only else load_remote(args.remote_config)
-    )
-    identity = load_identity(device_config_path)
-    device_id = args.device_id or identity.get("installation_id")
-    if identity and args.device_id and args.device_id != identity["installation_id"]:
-        raise ValueError(
-            "--device-id 与私有设备配置不一致，请为另一设备指定独立 --device-config"
-        )
-    if identity:
-        remote_config["token"] = identity["token"]
-    if args.dictionary_store and not device_id:
-        raise ValueError(
-            "共享目录同步需要安装 ID，请先 rime-sync init 或指定 --device-id"
-        )
-    remote_active = remote_config["enabled"] and not args.third_party_only
-    native = None
-    if (
-        args.native_sync_all_command or args.weasel_deployer or args.native_sync_builtin
-    ) and not args.third_party_only:
-        if not device_id or not (remote_active or args.dictionary_store):
-            raise ValueError("全量原生同步需要设备身份及远端或共享目录同步")
-        from client.native.manager import FullNativeSync
-        from client.native.schedule import load_schedule
-        from client.platforms.platform_execution import get_executor
-
-        native = FullNativeSync(
-            target,
-            args.rime_sync_dir or target / "sync",
-            device_id,
-            args.sync_config,
-            state / "native-all",
-            command=args.native_sync_all_command,
-            deployer=args.weasel_deployer,
-            policy=load_schedule(args.native_sync_config),
-            builtin=args.native_sync_builtin,
-            executor=get_executor(),
-        )
-        if args.plan_json:
-            import io
-
-            with contextlib.redirect_stdout(io.StringIO()):
-                project_scope = native.prepare(True)
-        else:
-            project_scope = native.prepare(args.dry_run)
-        dictionary_scope = project_scope["dictionaries"]
-    if remote_active and not identity:
-        raise ValueError("请先运行 rime-sync init")
-    if remote_active and not device_id:
-        raise ValueError("服务端同步需要安装 ID，请先运行 rime-sync init")
-    if remote_active and args.dictionary_store:
-        raise ValueError("服务端模式与 --dictionary-store 共享目录模式不能同时启用")
-    if (
-        not remote_active
-        and not args.third_party_only
-        and not args.dictionary_store
-        and (args.device_id or args.rime_sync_dir)
-    ):
-        raise ValueError("个人词典选项需要启用服务端同步或 --dictionary-store")
-    from client.core.plans import workflow, dumps
-    from client.application.execution import execute_workflow
-    from client.config.paths import platform_key
-
-    check = getattr(args, "third_party_check", False)
-    adopt = getattr(args, "adopt_third_party", False)
-    plan = workflow(
-        platform_key(),
-        remote=remote_active,
-        configuration=config_scope["enabled"] and bool(config_scope["files"]),
-        dictionaries=dictionary_scope["enabled"] and bool(dictionary_scope["names"]),
-        store=bool(args.dictionary_store),
-        third_party=third_party_config["enabled"],
-        third_party_only=args.third_party_only,
-        resource_mode="check" if check else "adopt" if adopt else "full",
-        native_backend="builtin"
-        if args.native_sync_builtin
-        else "weasel"
-        if args.weasel_deployer
-        else "command"
-        if args.native_sync_all_command
-        else "snapshots-only",
-        automation=automation,
-    )
-    from client.resources import policy as resources, transaction
-    from client.resources.update import update
-    from client.deployment.manager import observed_files
-    from client.deployment.manager import deploy
-    from client.platforms.platform_execution import get_executor
-
-    third_state = state / "third-party"
-    if (check or adopt) and not third_party_config["enabled"]:
-        raise ValueError("请启用完整资源管理")
-    policy = automation["deployment"]
-    observed = observed_files(config_scope, policy, third_party_config)
-
-    def install():
-        return deploy(
-            target,
-            observed,
-            state / "deployment",
-            policy,
-            get_executor(),
-            transaction=True,
-        )
-
+    ctx = observe(args, target, state, device_config_path)
+    plan = plan_cycle(ctx, preview=args.plan_json)
     if args.plan_json:
-        plan["steps"][2]["details"] = {
-            "mode": "full",
-            "resources": resources.names(third_party_config),
-            "recovery": transaction.pending(third_state),
-            "review": (third_state / "review.json").exists(),
-        }
-        if config_scope["enabled"] and scope and not args.third_party_only:
-            from client.core.plans import digest
-
-            phrase = safe_path(target, PHRASE)
-            plan["steps"][0]["details"]["phrase"] = {
-                "path": str(phrase),
-                "sha256": digest(phrase.read_bytes() if phrase.exists() else None),
-            }
-        if native and dictionary_scope["enabled"]:
-            owner = 0 if remote_active else 1
-            plan["steps"][owner]["details"]["native_preview"] = native.preview(
-                dictionary_scope["names"]
-            )
         print(dumps(plan))
         return 0
 
-    recovery_pending = False
-    if not args.dry_run and transaction.pending(third_state):
-        if check:
-            raise ValueError("请先恢复资源事务")
-        try:
-            transaction.resume(target, third_state, install, lambda: policy["enabled"] and
-                               get_executor().observe_idle(policy["idle_seconds"]).permits_maintenance)
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            print("资源恢复失败，保留备份和事务：" + str(exc), file=sys.stderr)
-        recovery_pending = transaction.pending(third_state)
-        if recovery_pending and native:
-            # Continue cloud transport but never export unverified native output.
-            from client.native.outcome import NativeOutcome
-            native = NativeOutcome.deferred("resource-recovery", dictionary_scope["names"])
-
-    def rotate_token():
-        from client.sync.token_refresh import refresh
-        from client.transport.http_transport import request
-
-        refresh(remote_config, device_config_path, state / "token", request)
-
-    def run_remote():
-        try:
-            outcome = synchronize(
-                remote_config,
-                project_scope,
-                target,
-                args.rime_sync_dir or target / "sync",
-                device_id,
-                state / "remote",
-                rotate=rotate_token,
-                dry_run=args.dry_run,
-                force=force_remote,
-                resolve=resolution,
-                native=native,
-            )
-            status = (
-                "blocked"
-                if outcome == "blocked"
-                else "skipped"
-                if outcome in ("not-due", "disabled", "planned")
-                else "success"
-            )
-            return {"status": status, "reason": outcome}
-        except RemoteError as exc:
-            print(str(exc), file=sys.stderr)
-            return {"status": "failed", "reason": "remote-error"}
-
-    def run_dictionaries():
-        from client.sync.exchange import exchange
-
-        outcome, _ = exchange(
-            args.rime_sync_dir or target / "sync",
-            args.dictionary_store,
-            device_id,
-            state / "dictionaries",
-            args.dry_run,
-            names=dictionary_scope["names"],
-            return_outcome=True,
-            native=native,
-        )
-        return {
-            "status": "deferred"
-            if outcome.application.get("status") == "deferred"
-            else "success",
-            "reason": "dictionary-exchange-checked",
-        }
-
-    pending_resources = recovery_pending
-
-    def run_third_party():
-        nonlocal pending_resources
-        if recovery_pending:
-            return {"status": "blocked", "reason": "resource-recovery"}
-        try:
-            if not args.dry_run and third_party_config["enabled"]:
-                result = update(
-                    third_party_config,
-                    target,
-                    third_state,
-                    get_executor(),
-                    policy,
-                    install,
-                    force_refresh,
-                    check,
-                    adopt,
-                )
-                pending_resources = result in ("deferred", "waiting")
-                if pending_resources and result != "waiting":
-                    print("资源尚未应用，等待空闲、确认或重试。")
-                return {
-                    "status": "deferred" if pending_resources else "success",
-                    "reason": result,
-                }
-            if args.dry_run:
-                for n in resources.names(third_party_config):
-                    print(
-                        "resource",
-                        n,
-                        "exists"
-                        if resources.resource(target, n).exists()
-                        else "missing",
-                    )
-            return {"status": "success", "reason": "third-party-checked"}
-        except (RefreshError, OSError, ValueError) as exc:
-            print(str(exc), file=sys.stderr)
-            return {"status": "failed", "reason": "third-party-error"}
-
-    def run_deployment():
-        if pending_resources:
-            return {"status": "deferred", "reason": "resource-pending"}
-        if check:
-            return {"status": "skipped", "reason": "review-only"}
-        names = observed
-        try:
-            outcome = deploy(
-                target,
-                names,
-                state / "deployment",
-                automation["deployment"],
-                None if args.dry_run else get_executor(),
-                args.dry_run,
-            )
-            return {
-                "status": "deferred" if outcome == "deferred" else "success",
-                "reason": outcome,
-            }
-        except (OSError, ValueError, subprocess.SubprocessError):
-            print("自动重新部署失败，保留待部署状态并按周期重试。", file=sys.stderr)
-            return {"status": "failed", "reason": "deployment-failed"}
-
-    def run_log_cleanup():
-        from client.maintenance.logs import clean
-
-        if not args.dry_run:
-            clean(state / "logs", automation["logs"])
-        return {"status": "success", "reason": "managed-logs-retained"}
-
-    def run_backup_cleanup():
-        from client.maintenance.backup_retention import clean
-
-        report = clean(state, automation["backups"], args.dry_run)
-        for name in report["planned"]:
-            print(
-                ("backup-prune-plan" if args.dry_run else "backup-prune") + "\t" + name,
-                flush=True,
-            )
-        return {
-            "status": "deferred"
-            if report["status"] == "busy" or report["skipped"]
-            else "success",
-            "reason": report["status"],
-        }
-
+    pending, resources = resource_handlers(ctx, force_refresh)
+    handlers = {
+        **personal_handlers(ctx, pending, force_remote, resolution),
+        **resources,
+        **cleanup_handlers(ctx),
+    }
     if not args.dry_run:
         atomic_write(safe_path(state, "workflow-plan.json"), dumps(plan).encode())
 
@@ -331,25 +39,17 @@ def run_cycle(
             json.dumps(report, ensure_ascii=False, indent=2).encode(),
         )
 
-    handlers = {
-        "remote-sync": run_remote,
-        "dictionary-exchange": run_dictionaries,
-        "third-party-refresh": run_third_party,
-        "frontend-deploy": run_deployment,
-        "log-cleanup": run_log_cleanup,
-        "backup-cleanup": run_backup_cleanup,
-    }
-    result = execute_workflow(plan, handlers, publish=None if args.dry_run else publish)
+    result = execute_workflow(plan, handlers, publish=None if ctx.dry_run else publish)
     if (
-        not remote_active
-        and not args.third_party_only
-        and dictionary_scope["enabled"]
-        and dictionary_scope["names"]
-        and not args.dictionary_store
+        not ctx.remote["enabled"]
+        and not ctx.resources_only
+        and ctx.scope["dictionaries"]["enabled"]
+        and ctx.scope["dictionaries"]["names"]
+        and not ctx.store
     ):
         print(
             "个人词典范围已启用，但未配置服务端或 --dictionary-store；本轮不交换或应用个人词典。",
             flush=True,
         )
-    personal_ok = not any(s["status"] in ("failed", "blocked") for s in result["steps"])
-    return 0 if personal_ok else 1
+    ok = not any(s["status"] in ("failed", "blocked") for s in result["steps"])
+    return 0 if ok else 1

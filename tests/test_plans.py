@@ -31,6 +31,24 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(native['steps'],expected)
 
 
+    def test_preview_and_live_plan_share_stage_decisions(self):
+        from client.application.planning import plan_cycle
+        from client.application.context import CycleContext
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ctx = CycleContext(target=root, state=root/"state", device_config_path=root/"identity",
+                device_id="one", sync_dir=root/"sync", store=None,
+                scope={"configuration":{"enabled":True,"files":["custom_phrase.txt"]},
+                       "dictionaries":{"enabled":False,"names":[]}},
+                automation={"deployment":{"enabled":True}}, third_party={"enabled":False,"source":{"files":[]}},
+                remote={"enabled":True,"token":"fixture-secret"}, native=None, backend="snapshots-only",
+                dry_run=True, resources_only=False, check=False, adopt=False)
+            def decisions(plan):
+                return [{k:v for k,v in step.items() if k != "details"} for step in plan["steps"]]
+            self.assertEqual(decisions(plan_cycle(ctx, True)), decisions(plan_cycle(ctx)))
+            self.assertNotIn("fixture-secret", repr(ctx))
+            self.assertFalse(ctx.state.exists())
+
     def test_unknown_contracts_rejected_before_dispatch(self):
         handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V7}
         cases=[]
