@@ -3,7 +3,7 @@ import sqlite3
 import sys
 
 from server.settings import load
-from server.storage.migration import run
+from server.management.migration import run
 from server.storage.schema import SchemaError
 
 

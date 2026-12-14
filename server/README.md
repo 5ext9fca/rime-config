@@ -68,6 +68,8 @@ docker compose exec app python -m server devices list hx
 
 ## 设备、令牌与范围维护
 
+运行中服务端范围清单损坏会返回 HTTP 503，请核对挂载清单并按更新流程恢复。
+
 遇到 HTTP 409 时按请求路径排查。`PATCH /rime/v1/state` 表示基线过期，客户端下一轮重新拉取合并。`POST /rime/v1/devices/register` 请核对设备 ID、保留数量和令牌占用情况。`POST /rime/v1/token/refresh` 请核对轮换记录和宽限期，保留客户端待确认令牌。
 
 ### 1.2.0 版本要求

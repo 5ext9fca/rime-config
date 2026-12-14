@@ -59,6 +59,12 @@
 
 仓库不存放 Rime 资源。个人范围以 `sync-manifest.json` 为准，第三方刷新范围以 `third-party.json` 为准。
 
+### 模块依赖约束
+
+`tests/test_package_graph.py` 检查包含局部导入的包级依赖图。旧导入入口仅供兼容，业务模块不得引用。Windows 后台启动器可调用 CLI。文件 ACL 属于 storage，Wayland 空闲观察器由 maintenance 管理。平台执行器共享生命周期与外部命令调用，各自分派原生同步和服务操作。
+
+个人数据交换在读取快照前核对本机安装身份，即使只启用词典也必须匹配。原生调度由 manager 管理，session 负责执行前复核范围、保存快照备份、核验回执和导出。成功回执的 names 必须是无重复字符串列表且与本轮执行范围相同。资源事务未恢复时，即使关闭第三方更新也会记录阻塞。
+
 ## 实际配置目录的发现与记忆
 
 首次搜索规则位于 [`paths.json`](paths.json)，本机选择保存在私有 `paths.local.json`（Unix 0600、Windows 受保护 ACL；Git 忽略，不进入镜像或同步）。不需要先配置设备令牌：
@@ -425,6 +431,8 @@ docker run --rm --network none --read-only --tmpfs /tmp rime-config-test:local
 验收脚本仅在新建隔离目录使用合成词条，复制方案及构建资源时排除活动数据库；要求隔离标记的 worker 不能用作生产包装器。macOS 测试选择无符号链接的真实临时路径（如 `/private/tmp`），不得放宽路径保护；Lua 测试按已安装鼠须管运行库加载依赖。平台、权限或运行库缺失导致的跳过必须明确列出。
 
 ## 服务端存储与隔离验收
+
+在线同步和离线检查共用 `server/storage/repository.py`。结构转换由 storage.conversion 实现，锁、归档、转换与提交后复核由 management.migration 协调。
 
 Gunicorn 从 `server.app:create_app()` 加载应用。API 层解析请求和版本，在事务提交后编码响应。GET 在同一 BEGIN 中认证和读取。写请求在读取正文前认证，在 BEGIN IMMEDIATE 内重新验证凭据。注册限频单独提交，每分钟全局 60 次。共享依赖只由 `server/shared.py` 导入，架构测试检查白名单、循环和业务模块反向依赖。
 

@@ -17,7 +17,8 @@ class ServerDependencies(unittest.TestCase):
         allowed = {
             "client.version",
             "client.core.protocol",
-            "client.core.scope",
+            "client.core.manifest",
+            "client.config.manifest",
             "client.core.dictionary_format",
             "client.config.identity",
             "client.storage.config_paths",
@@ -50,7 +51,7 @@ class ServerDependencies(unittest.TestCase):
                         )
                     if module in paths:
                         deps.add(module)
-            if name.startswith(
+            if name != "server.storage.migration" and name.startswith(
                 (
                     "server.sync.",
                     "server.identity.",

@@ -91,30 +91,14 @@ def deploy(
                 if force
                 else executor.deploy(target, policy, session)
             )
-            atomic_write(session / "receipt.json", json.dumps(result).encode())
+            save_receipt(session, result)
             phase = "resource-recheck"
             actual = (
                 fingerprint(target, names) if result["status"] == "success" else value
             )
             if result["status"] == "success" and actual != value:
                 raise ValueError("Resources changed during deployment")
-            if result["status"] not in ("success", "deferred"):
-                raise ValueError("无效的部署结果")
-            record.update(
-                {
-                    key: result[key]
-                    for key in (
-                        "status",
-                        "reason",
-                        "pid",
-                        "frontend_pid",
-                        "input_service_probe",
-                        "log",
-                        "task_summary",
-                    )
-                    if key in result
-                }
-            )
+            merge_receipt(record, result)
             if result["status"] == "success":
                 record.update(fingerprint=value, completed_at=time.time())
             else:
@@ -127,3 +111,31 @@ def deploy(
             )
             atomic_write(path, json.dumps(record).encode())
             raise
+
+
+def merge_receipt(record, result):
+    """Keep adapter evidence separate from scheduling and binding fields."""
+    record.update(
+        {
+            key: result[key]
+            for key in (
+                "status",
+                "reason",
+                "pid",
+                "frontend_pid",
+                "input_service_probe",
+                "log",
+                "task_summary",
+            )
+            if key in result
+        }
+    )
+
+
+def save_receipt(session, result):
+    if not isinstance(result, dict) or result.get("status") not in (
+        "success",
+        "deferred",
+    ):
+        raise ValueError("无效的部署结果")
+    atomic_write(session / "receipt.json", json.dumps(result).encode())

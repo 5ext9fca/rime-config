@@ -43,28 +43,9 @@ def run(args):
             )
             remember_target(paths_state, target)
             return 0
-        key = hashlib.sha256(str(target).encode()).hexdigest()[:16]
-        state = (
-            args.state_dir or Path.home() / ".local/state/rime-config" / key
-        ).expanduser()
-        state = Path(os.path.abspath(state))
-        if state == target or state in target.parents or target in state.parents:
-            raise ValueError("状态目录不能与实际 Rime 目录重叠")
-        if not args.dry_run:
-            remember_target(paths_state, target)
-        if not args.plan_json:
-            print(
-                f"实际 Rime 目录: {target}（{target_origin}）",
-                flush=True,
-            )
-        if args.command == "deploy":
-            from client.application.deployment_test import run
-
-            return run(args, target, state)
-        from client.maintenance.logs import watch_logging
-
-        with watch_logging(args.watch, state) as logging:
-            return run_cycles(args, target, state, device_config_path, logging)
+        return run_at_target(
+            args, target, target_origin, paths_state, device_config_path
+        )
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         print(f"同步失败: {exc}", file=sys.stderr)
         return 1
@@ -169,3 +150,30 @@ def run_cycles(args, target, state, device_config_path, logging):
         force_remote,
         resolution,
     )
+
+
+def run_at_target(args, target, target_origin, paths_state, device_config_path):
+    from client.config.paths import remember_target
+
+    key = hashlib.sha256(str(target).encode()).hexdigest()[:16]
+    state = (
+        args.state_dir or Path.home() / ".local/state/rime-config" / key
+    ).expanduser()
+    state = Path(os.path.abspath(state))
+    if state == target or state in target.parents or target in state.parents:
+        raise ValueError("状态目录不能与实际 Rime 目录重叠")
+    if not args.dry_run:
+        remember_target(paths_state, target)
+    if not args.plan_json:
+        print(
+            f"实际 Rime 目录: {target}（{target_origin}）",
+            flush=True,
+        )
+    if args.command == "deploy":
+        from client.application.deployment_test import run
+
+        return run(args, target, state)
+    from client.maintenance.logs import watch_logging
+
+    with watch_logging(args.watch, state) as logging:
+        return run_cycles(args, target, state, device_config_path, logging)

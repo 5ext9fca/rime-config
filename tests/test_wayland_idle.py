@@ -8,7 +8,7 @@ import threading
 import unittest
 from unittest.mock import patch,Mock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-import client.platforms.linux.wayland_idle as w
+import client.maintenance.wayland_idle as w
 from client.maintenance.idle import IdleProvider
 from client.maintenance import idle as idle_module
 

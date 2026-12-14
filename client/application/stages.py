@@ -104,25 +104,7 @@ def resource_handlers(ctx: CycleContext, force_refresh):
             transaction=True,
         )
 
-    recovery_pending = False
-    if not ctx.dry_run and transaction.pending(ctx.third_state):
-        if check:
-            raise ValueError("请先恢复资源事务")
-        try:
-            transaction.resume(
-                ctx.target,
-                ctx.third_state,
-                install,
-                lambda: (
-                    policy["enabled"]
-                    and get_executor()
-                    .observe_idle(policy["idle_seconds"])
-                    .permits_maintenance
-                ),
-            )
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            print("资源恢复失败，保留备份和事务：" + str(exc), file=sys.stderr)
-        recovery_pending = transaction.pending(ctx.third_state)
+    recovery_pending = resume_resources(ctx, install)
     pending_resources = recovery_pending
 
     def run_third_party():
@@ -164,27 +146,7 @@ def resource_handlers(ctx: CycleContext, force_refresh):
             return {"status": "failed", "reason": "third-party-error"}
 
     def run_deployment():
-        if pending_resources:
-            return {"status": "deferred", "reason": "resource-pending"}
-        if check:
-            return {"status": "skipped", "reason": "review-only"}
-        names = observed
-        try:
-            outcome = deploy(
-                ctx.target,
-                names,
-                ctx.state / "deployment",
-                ctx.automation["deployment"],
-                None if ctx.dry_run else get_executor(),
-                ctx.dry_run,
-            )
-            return {
-                "status": "deferred" if outcome == "deferred" else "success",
-                "reason": outcome,
-            }
-        except (OSError, ValueError, subprocess.SubprocessError):
-            print("自动重新部署失败，保留待部署状态并按周期重试。", file=sys.stderr)
-            return {"status": "failed", "reason": "deployment-failed"}
+        return deploy_observed(ctx, observed, pending_resources)
 
     return recovery_pending, {
         "third-party-refresh": run_third_party,
@@ -217,3 +179,58 @@ def cleanup_handlers(ctx: CycleContext):
         }
 
     return {"log-cleanup": run_log_cleanup, "backup-cleanup": run_backup_cleanup}
+
+
+def resume_resources(ctx, install):
+    from client.platforms.platform_execution import get_executor
+
+    policy = ctx.automation["deployment"]
+    check = ctx.check
+    recovery_pending = False
+    if not ctx.dry_run and transaction.pending(ctx.third_state):
+        if check:
+            raise ValueError("请先恢复资源事务")
+        try:
+            transaction.resume(
+                ctx.target,
+                ctx.third_state,
+                install,
+                lambda: (
+                    policy["enabled"]
+                    and get_executor()
+                    .observe_idle(policy["idle_seconds"])
+                    .permits_maintenance
+                ),
+            )
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print("资源恢复失败，保留备份和事务：" + str(exc), file=sys.stderr)
+        recovery_pending = transaction.pending(ctx.third_state)
+    return recovery_pending
+
+
+def deploy_observed(ctx, observed, pending_resources):
+    from client.deployment.manager import deploy
+    from client.platforms.platform_execution import get_executor
+
+    check = ctx.check
+    if pending_resources:
+        return {"status": "deferred", "reason": "resource-pending"}
+    if check:
+        return {"status": "skipped", "reason": "review-only"}
+    names = observed
+    try:
+        outcome = deploy(
+            ctx.target,
+            names,
+            ctx.state / "deployment",
+            ctx.automation["deployment"],
+            None if ctx.dry_run else get_executor(),
+            ctx.dry_run,
+        )
+        return {
+            "status": "deferred" if outcome == "deferred" else "success",
+            "reason": outcome,
+        }
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("自动重新部署失败，保留待部署状态并按周期重试。", file=sys.stderr)
+        return {"status": "failed", "reason": "deployment-failed"}

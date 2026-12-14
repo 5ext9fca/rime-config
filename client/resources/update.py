@@ -50,19 +50,20 @@ def update(
             )
 
         try:
-            if safe_path(state, "transaction.json").exists():
-                if check:
-                    raise ValueError("请先恢复未完成事务")
-                if not recover_locked(target, state, deploy, idle):
-                    return "deferred"
-            if not cfg["enabled"]:
-                return "disabled"
-            if (
-                not (force or check or adopt)
-                and last.get("config") == key
-                and now < last["next_attempt"]
-            ):
-                return "waiting" if last.get("blocked") else "not-due"
+            skip = check_schedule(
+                cfg,
+                target,
+                state,
+                deploy,
+                idle,
+                check,
+                last,
+                key,
+                now,
+                force or check or adopt,
+            )
+            if skip:
+                return skip
             plan, expires = candidate(
                 cfg, target, state, pending, key, now, force or check or adopt
             )
@@ -71,19 +72,11 @@ def update(
             )
             if check:
                 return "checked"
-            if not changes:
-                if any(sha(resource(target, n)) != v for n, v in plan["files"].items()):
-                    raise ValueError("资源与候选版本不一致")
-                write(receipt, plan)
-                result = "unchanged"
-            else:
-                if not idle():
-                    write(pending, dict(plan, expires=expires))
-                    later(30)
-                    return "deferred"
-                result = publish_when_idle(target, state, plan, deploy, idle)
-            pending.unlink(missing_ok=True)
+            result = apply_candidate(
+                target, state, plan, changes, receipt, idle, pending, expires, deploy
+            )
             if result != "deferred":
+                pending.unlink(missing_ok=True)
                 review.unlink(missing_ok=True)
                 consent.unlink(missing_ok=True)
             later(
@@ -122,3 +115,35 @@ def publish_when_idle(target, state, plan, deploy, idle):
         if any(sha(resource(target, n), True) != v for n, v in plan["before"].items()):
             raise ValueError("暂存后资源已变化")
         return publish(target, state, plan, deploy)
+
+
+def check_schedule(cfg, target, state, deploy, idle, check, last, key, now, forced):
+    if safe_path(state, "transaction.json").exists():
+        if check:
+            raise ValueError("请先恢复未完成事务")
+        if not recover_locked(target, state, deploy, idle):
+            return "deferred"
+    if not cfg["enabled"]:
+        return "disabled"
+    if not forced and last.get("config") == key and now < last["next_attempt"]:
+        return "waiting" if last.get("blocked") else "not-due"
+    return None
+
+
+def apply_candidate(
+    target, state, plan, changes, receipt, idle, pending, expires, deploy
+):
+    if not changes:
+        if any(sha(resource(target, n)) != v for n, v in plan["files"].items()):
+            raise ValueError("资源与候选版本不一致")
+        write(receipt, plan)
+        result = "unchanged"
+    else:
+        result = (
+            publish_when_idle(target, state, plan, deploy, idle)
+            if idle()
+            else "deferred"
+        )
+        if result == "deferred":
+            write(pending, dict(plan, expires=expires))
+    return result

@@ -1,7 +1,7 @@
 from server.identity.authentication import require
 from server.shared import phrase_files, protocol
 from server.storage.database import transaction
-from server.sync import repository
+from server.storage import repository
 from server.sync import scope as authorization
 from server.sync.patch import apply
 

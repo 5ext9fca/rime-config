@@ -33,17 +33,7 @@ def exchange(
             component(name)
         if not names:
             return 0, 0
-    sync_dir, store, state = [
-        Path(os.path.abspath(p.expanduser()))
-        for p in map(Path, (sync_dir, store, state))
-    ]
-    for root in (sync_dir, store, state):
-        checked(root, directory=True)
-    roots = (sync_dir, store, state)
-    for i, a in enumerate(roots):
-        for b in roots[i + 1 :]:
-            if a == b or a in b.parents or b in a.parents:
-                raise ValueError("词典同步目录、交换目录和状态目录不能重叠")
+    sync_dir, store, state = exchange_paths(sync_dir, store, state)
     if native and not isinstance(native, NativeOutcome) and not dry_run:
         native.check(names)
     with contextlib.ExitStack() as stack:
@@ -51,24 +41,13 @@ def exchange(
             state.mkdir(parents=True, exist_ok=True, mode=0o700)
             lock = stack.enter_context(checked(state / "lock").open("a"))
             lock_exclusive(lock)
-        devices = (
-            [p.name for p in store.iterdir() if p.name != device and p.is_dir()]
-            if store.exists()
-            else []
-        )
-        incoming = snapshots(store, devices, names)
-        outgoing = snapshots(sync_dir, [device], names)
+        incoming = preflight(sync_dir, store, device, names)
         session = (
             state
             / "backups"
             / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
         )
 
-        # Preflight both directions before touching either side.
-        for name in incoming:
-            checked(sync_dir / name)
-        for name in outgoing:
-            checked(store / name)
         pulled = transfer(session, dry_run, incoming, sync_dir, "pull")
         outcome, outgoing = collect_exports(
             native,
@@ -79,15 +58,7 @@ def exchange(
             dry_run,
         )
         pushed = transfer(session, dry_run, outgoing, store, "push")
-        if not outcome.publish_allowed:
-            print("本机词典尚未通过原生验证，暂缓发布。", flush=True)
-        elif not outgoing and not native:
-            print("个人词典尚无本机快照：请在 Rime 中执行“同步用户资料”。", flush=True)
-        elif not native and pulled:
-            print(
-                "已接收快照：请在 Rime 中执行“同步用户资料”以合并词条和词频。",
-                flush=True,
-            )
+        report_transfer(outcome, outgoing, native, pulled)
         if not dry_run:
             from client.maintenance.backup_retention import completed as complete_backup
 
@@ -132,3 +103,46 @@ def collect_exports(native, state, sync_dir, device, names, dry_run):
         outcome,
         dry_run,
     )
+
+
+def exchange_paths(sync_dir, store, state):
+    sync_dir, store, state = [
+        Path(os.path.abspath(p.expanduser()))
+        for p in map(Path, (sync_dir, store, state))
+    ]
+    for root in (sync_dir, store, state):
+        checked(root, directory=True)
+    roots = (sync_dir, store, state)
+    for i, a in enumerate(roots):
+        for b in roots[i + 1 :]:
+            if a == b or a in b.parents or b in a.parents:
+                raise ValueError("词典同步目录、交换目录和状态目录不能重叠")
+    return roots
+
+
+def preflight(sync_dir, store, device, names):
+    devices = (
+        [p.name for p in store.iterdir() if p.name != device and p.is_dir()]
+        if store.exists()
+        else []
+    )
+    incoming = snapshots(store, devices, names)
+    outgoing = snapshots(sync_dir, [device], names)
+    # Preflight both directions before touching either side.
+    for name in incoming:
+        checked(sync_dir / name)
+    for name in outgoing:
+        checked(store / name)
+    return incoming
+
+
+def report_transfer(outcome, outgoing, native, pulled):
+    if not outcome.publish_allowed:
+        print("本机词典尚未通过原生验证，暂缓发布。", flush=True)
+    elif not outgoing and not native:
+        print("个人词典尚无本机快照：请在 Rime 中执行“同步用户资料”。", flush=True)
+    elif not native and pulled:
+        print(
+            "已接收快照：请在 Rime 中执行“同步用户资料”以合并词条和词频。",
+            flush=True,
+        )

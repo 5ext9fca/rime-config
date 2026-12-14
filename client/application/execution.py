@@ -19,21 +19,7 @@ def execute_workflow(plan, handlers=None, publish=None, *, prepare=None):
     }
     if publish:
         publish(report)
-    if prepare:
-        try:
-            handlers = prepare()
-        except BaseException:
-            for step in report["steps"]:
-                step.update(status="blocked", reason="preparation-failed")
-            if publish:
-                publish(report)
-            raise
-    if (
-        not handlers
-        or set(handlers) != set(STAGES_V7)
-        or not all(callable(v) for v in handlers.values())
-    ):
-        raise ValueError("工作流执行器不完整")
+    handlers = prepare_handlers(handlers, prepare, publish, report)
     results, outcomes = [], {}
     for item in plan["steps"]:
         if item["action"] == "skip":
@@ -70,3 +56,22 @@ def execute_workflow(plan, handlers=None, publish=None, *, prepare=None):
     if publish:
         publish(report)
     return report
+
+
+def prepare_handlers(handlers, prepare, publish, report):
+    if prepare:
+        try:
+            handlers = prepare()
+        except BaseException:
+            for step in report["steps"]:
+                step.update(status="blocked", reason="preparation-failed")
+            if publish:
+                publish(report)
+            raise
+    if (
+        not handlers
+        or set(handlers) != set(STAGES_V7)
+        or not all(callable(v) for v in handlers.values())
+    ):
+        raise ValueError("工作流执行器不完整")
+    return handlers

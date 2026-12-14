@@ -3,7 +3,7 @@ import json
 
 from server.shared import PHRASE, component, validate_snapshot
 from server.storage import schema
-from server.sync import repository
+from server.storage import repository
 
 
 def unique(pairs):

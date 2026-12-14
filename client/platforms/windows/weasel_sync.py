@@ -159,18 +159,7 @@ def _run(
     idle_provider=None,
     idle_threshold=30,
 ):
-    if os.name != "nt":
-        raise ValueError("--weasel-deployer 仅适用于 Windows 原生")
-    deployer = checked(Path(os.path.abspath(deployer)))
-    if deployer.name.casefold() != "weaseldeployer.exe" or not deployer.is_file():
-        raise ValueError("请指定已安装的 WeaselDeployer.exe")
-    dll = checked(deployer.with_name("rime.dll"))
-    if registered_target() != target or installation_id(target) != device:
-        raise ValueError("原生 /sync 的注册目录或安装身份与项目目标不同")
-    if configured_sync_dir(target, dll) != sync_dir:
-        raise ValueError("原生 sync_dir 与项目交换目录不一致")
-    if deployer_busy():
-        raise ValueError("小狼毫正在部署或同步，稍后重试")
+    deployer = validate_deployer(deployer, target, sync_dir, device)
     from client.maintenance.idle import IdleProvider
 
     provider = idle_provider or IdleProvider("windows")
@@ -261,6 +250,22 @@ def verify_completion(child, log_dir, started, sync_dir, device, names):
         "tasks_succeeded": 3,
         "input_service_probe": "passed",
     }
+
+
+def validate_deployer(deployer, target, sync_dir, device):
+    if os.name != "nt":
+        raise ValueError("--weasel-deployer 仅适用于 Windows 原生")
+    deployer = checked(Path(os.path.abspath(deployer)))
+    if deployer.name.casefold() != "weaseldeployer.exe" or not deployer.is_file():
+        raise ValueError("请指定已安装的 WeaselDeployer.exe")
+    dll = checked(deployer.with_name("rime.dll"))
+    if registered_target() != target or installation_id(target) != device:
+        raise ValueError("原生 /sync 的注册目录或安装身份与项目目标不同")
+    if configured_sync_dir(target, dll) != sync_dir:
+        raise ValueError("原生 sync_dir 与项目交换目录不一致")
+    if deployer_busy():
+        raise ValueError("小狼毫正在部署或同步，稍后重试")
+    return deployer
 
 
 if __name__ == "__main__":

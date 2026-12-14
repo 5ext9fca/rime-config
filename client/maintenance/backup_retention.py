@@ -54,24 +54,7 @@ def observe(path, kind):
     newest = max(p.stat().st_mtime for p in entries)
     marker = path.parent / ".completed" / (path.name + ".json")
     try:
-        if marker.exists():
-            safe_path(marker.parent, marker.name)
-            data = json.loads(marker.read_text())
-            if data.get("version") != 1 or data.get("name") != path.name:
-                return None
-            stamp = data.get("completed_at")
-        elif kind == "journal" and path.is_dir():
-            journal = json.loads((path / "journal.json").read_text())
-            if journal.get("status") != "applied":
-                return None
-            stamp = (path / "journal.json").stat().st_mtime
-        elif kind == "native" and path.is_dir():
-            result = json.loads((path / "result.json").read_text())
-            if result.get("status") != "success":
-                return None
-            stamp = result.get("completed_at")
-        else:
-            return None
+        stamp = completion_time(path, kind, marker)
         if type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp <= 0:
             return None
         return max(stamp, newest)
@@ -137,27 +120,9 @@ def clean(state, policy, dry_run=False, now=None, force=False):
             ):
                 return dict(report, status="not-due")
         for category, relative, locks, kind in GROUPS:
-            group = state / relative
-            if not group.exists():
-                continue
-            try:
-                safe_path(group)
-                with contextlib.ExitStack() as stack:
-                    # Dry preview neither creates nor acquires writer lock files.
-                    if not dry_run:
-                        for name in locks:
-                            p = state / name
-                            safe_path(p.parent, p.name)
-                            lock_exclusive(stack.enter_context(p.open("a")))
-                    if protected(state, category):
-                        report["skipped"].append(category + ":pending-or-failed")
-                        continue
-                    for stamp, path in candidates_for_cleanup(
-                        group, kind, category, state, policy, now
-                    ):
-                        prune_candidate(state, path, stamp, kind, report, dry_run)
-            except (OSError, ValueError, TypeError):
-                report["skipped"].append(category + ":busy-or-invalid")
+            clean_group(
+                state, policy, report, dry_run, now, category, relative, locks, kind
+            )
         if not dry_run:
             # Retry skipped groups sooner without postponing clean groups forever.
             delay = (
@@ -212,3 +177,49 @@ def prune_candidate(state, path, stamp, kind, report, dry_run):
     safe_path(marker.parent, marker.name)
     marker.unlink(missing_ok=True)
     report["deleted"] += 1
+
+
+def clean_group(state, policy, report, dry_run, now, category, relative, locks, kind):
+    group = state / relative
+    if not group.exists():
+        return
+    try:
+        safe_path(group)
+        with contextlib.ExitStack() as stack:
+            # Dry preview neither creates nor acquires writer lock files.
+            if not dry_run:
+                for name in locks:
+                    p = state / name
+                    safe_path(p.parent, p.name)
+                    lock_exclusive(stack.enter_context(p.open("a")))
+            if protected(state, category):
+                report["skipped"].append(category + ":pending-or-failed")
+                return
+            for stamp, path in candidates_for_cleanup(
+                group, kind, category, state, policy, now
+            ):
+                prune_candidate(state, path, stamp, kind, report, dry_run)
+    except (OSError, ValueError, TypeError):
+        report["skipped"].append(category + ":busy-or-invalid")
+
+
+def completion_time(path, kind, marker):
+    if marker.exists():
+        safe_path(marker.parent, marker.name)
+        data = json.loads(marker.read_text())
+        if data.get("version") != 1 or data.get("name") != path.name:
+            return None
+        stamp = data.get("completed_at")
+    elif kind == "journal" and path.is_dir():
+        journal = json.loads((path / "journal.json").read_text())
+        if journal.get("status") != "applied":
+            return None
+        stamp = (path / "journal.json").stat().st_mtime
+    elif kind == "native" and path.is_dir():
+        result = json.loads((path / "result.json").read_text())
+        if result.get("status") != "success":
+            return None
+        stamp = result.get("completed_at")
+    else:
+        return None
+    return stamp

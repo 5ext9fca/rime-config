@@ -144,3 +144,36 @@ class Boundaries(ServerFixture):
                 1,
             )
         resume.assert_called_once()
+
+    def test_receipt_cannot_replace_session_binding(self):
+        from client.deployment.manager import deploy
+
+        executor = Mock()
+        executor.deploy.return_value = {
+            "status": "success",
+            "session": "foreign",
+            "target": "other",
+            "retry_at": 0,
+        }
+        policy = {"enabled": True, "retry_seconds": 60}
+        self.assertEqual(
+            deploy(
+                self.target, ["default.yaml"], self.state, policy, executor, now=100
+            ),
+            "success",
+        )
+        record = json.loads((self.state / "deployment.json").read_bytes())
+        self.assertEqual(record["target"], str(self.target))
+        self.assertNotEqual(record["session"], "foreign")
+        self.assertEqual(record["retry_at"], 160)
+
+    def test_failed_native_session_stays_quarantined(self):
+        native = self.native()
+        with (
+            patch.object(native, "execute", return_value={"status": "failed"}),
+            self.assertRaises(ValueError),
+        ):
+            native.run(["rime_ice"])
+        self.assertTrue(
+            json.loads((self.state / "schedule.json").read_bytes())["unsafe"]
+        )

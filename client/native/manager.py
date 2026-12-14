@@ -181,6 +181,8 @@ class FullNativeSync:
             self.publish_allowed = False
             try:
                 result = self.execute(names, expected)
+                if result.get("status") not in ("success", "deferred"):
+                    raise ValueError("原生任务缺少成功回执")
                 if result["status"] == "deferred":
                     # A Unix wrapper may only report deferred before invoking
                     # native sync; preserve earlier failure quarantine.
