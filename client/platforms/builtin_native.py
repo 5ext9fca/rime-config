@@ -24,7 +24,7 @@ def run(platform, target, sync_dir, device, names, session, idle_seconds, idle_p
             return squirrel(target,idle,session,operation,names,prepare=prepare,idle_provider=idle_provider)
     if actual!=sync_dir:raise ValueError('原生同步目录与项目不一致')
     started=time.time()
-    from client.maintenance.dictionary_bootstrap import ensure
+    from client.platforms.dictionary_bootstrap import ensure
     def prepare():ensure(target,sync_dir,device,names,session,platform)
     result=maintain(target,idle_seconds,session,'sync',prepare=prepare,idle_provider=idle_provider)
     if result['status']=='deferred':return result

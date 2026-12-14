@@ -45,7 +45,7 @@ class FcitxCompletionTests(unittest.TestCase):
         self.assertEqual(result['status'],'deferred');prepare.assert_not_called();call.assert_not_called()
 
     def test_builtin_dispatch_does_not_launch_external_wrapper(self):
-        with patch('client.maintenance.builtin_native.run',return_value={'status':'deferred'}) as run:
+        with patch('client.platforms.builtin_native.run',return_value={'status':'deferred'}) as run:
             result=UnixExecutor('linux').native(argv=None,deployer=None,target=Path('/target'),sync_dir=Path('/sync'),device='id',names={'a'},session=Path('/state'),idle_seconds=30)
             self.assertEqual(result['status'],'deferred');run.assert_called_once()
 
@@ -105,7 +105,7 @@ class OtherPlatformEvidenceTests(unittest.TestCase):
             verify_log('Resuming service.\nupdating workspace.\nfinished updating schemas: 4 success, 0 failure')
 
     def test_builtin_sync_does_not_accept_stale_exports(self):
-        import client.maintenance.builtin_native as builtin_native
+        import client.platforms.builtin_native as builtin_native
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);(root/'installation.yaml').write_text('installation_id: test\n')
             with patch.object(builtin_native.ctypes.util,'find_library',return_value='rime'),patch('client.platforms.rime_api.configured_sync_dir',return_value=root/'sync'),patch('client.platforms.linux.fcitx_maintenance.run',return_value={'status':'success'}),patch.object(builtin_native,'snapshots',return_value={}):
@@ -114,18 +114,19 @@ class OtherPlatformEvidenceTests(unittest.TestCase):
 
 class CompatibilityTests(unittest.TestCase):
     def test_existing_native_schedule_binding_retains_rate_limit(self):
-        from client.maintenance.native_sync import FullNativeSync
+        from client.native.manager import FullNativeSync
+        from client.platforms.platform_execution import get_executor
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);state=root/'state';state.mkdir()
             command=json.dumps([sys.executable, '-c', 'pass'])
             binding=[str(root/'target'),str(root/'sync'),'id',command,'None']
             old={'binding':binding,'last_attempt':123,'last_success':120,'unsafe':False}
             (state/'schedule.json').write_text(json.dumps(old))
-            native=FullNativeSync(root/'target',root/'sync','id',root/'manifest',state,command=command)
+            native=FullNativeSync(root/'target',root/'sync','id',root/'manifest',state,executor=get_executor(), command=command)
             self.assertEqual(native.read_schedule()[1],old)
 
     def test_builtin_option_persisted_by_service_allowlist(self):
-        from client.services.service import command
+        from client.services.definition import command
         args=SimpleNamespace(interval=60,device_config=Path('/identity'),third_party_only=False,native_sync_builtin=True)
         self.assertIn('--native-sync-builtin',command(args,Path('/client/sync.py'),Path('/target')))
 

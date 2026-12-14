@@ -8,7 +8,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from client.maintenance.native_sync import FullNativeSync, native_names
+from client.storage.inventory import native_names
+from client.native.manager import FullNativeSync
+from client.platforms.platform_execution import get_executor
 from client.platforms.windows.weasel_sync import verify_log
 from client.application.dictionaries import exchange
 
@@ -28,7 +30,7 @@ class NativeSyncTests(unittest.TestCase):
         self.scope.write_text(json.dumps({'version': 1, 'configuration': {'enabled': True, 'files': []},
                                          'dictionaries': {'enabled': True, 'names': ['old']}}))
         self.native = FullNativeSync(self.target, self.sync, 'local', self.scope,
-                                     self.root / 'state', command=json.dumps([sys.executable, '-c', 'pass']))
+                                     self.root / 'state', executor=get_executor(), command=json.dumps([sys.executable, '-c', 'pass']))
 
     def test_additive_scope_all_platforms_and_read_only_preview(self):
         (self.target / 'learned.userdb').mkdir()
@@ -78,11 +80,11 @@ class NativeSyncTests(unittest.TestCase):
             calls.append(args)
             env=kw['env']
             Path(env['RIME_SYNC_RECEIPT']).write_text(json.dumps({'status':'success','names':['one','two']}))
-        with patch('client.maintenance.native_sync.subprocess.run',side_effect=execute):
+        with patch('client.platforms.platform_execution.subprocess.run',side_effect=execute):
             exchange(self.sync,self.root/'store','local',self.root/'exchange',names=names,native=self.native)
         self.assertEqual(len(calls),1)
         self.assertEqual(json.loads((self.native.state/'latest.json').read_text())['status'],'success')
-        with patch('client.maintenance.native_sync.subprocess.run'), patch('client.maintenance.native_sync.time.time', return_value=time.time() + 4000):
+        with patch('client.platforms.platform_execution.subprocess.run'), patch('client.native.manager.time.time', return_value=time.time() + 4000):
             with self.assertRaises(FileNotFoundError): self.native.run(names)
         self.assertEqual(json.loads((self.native.state/'latest.json').read_text())['status'],'failed')
 
@@ -92,7 +94,7 @@ class NativeSyncTests(unittest.TestCase):
         names=self.native.prepare()['dictionaries']['names']
         def execute(*args,**kw):
             Path(kw['env']['RIME_SYNC_RECEIPT']).write_text(json.dumps({'status':'success','names':[]}))
-        with patch('client.maintenance.native_sync.subprocess.run',side_effect=execute):
+        with patch('client.platforms.platform_execution.subprocess.run',side_effect=execute):
             with self.assertRaisesRegex(ValueError,'尚无本机用户数据库'): self.native.run(names)
 
     def test_weasel_requires_native_task_success_scope_and_resume(self):
@@ -113,7 +115,7 @@ class NativeSyncTests(unittest.TestCase):
                 self.assertEqual(self.native.run(names,now=10901)['reason'],'input-active')
             self.native.run(names,now=10902)
             self.assertEqual(run.call_count,2)
-        restarted=FullNativeSync(self.target,self.sync,'local',self.scope,self.root/'state',command=self.native.command)
+        restarted=FullNativeSync(self.target,self.sync,'local',self.scope,self.root/'state',executor=get_executor(), command=self.native.command)
         with patch.object(restarted,'execute') as run:
             self.assertEqual(restarted.run(names,now=10960)['reason'],'interval')
             self.assertEqual(restarted.run(names,now=11900)['reason'],'no-change')
@@ -126,7 +128,7 @@ class NativeSyncTests(unittest.TestCase):
         names=self.native.prepare()['dictionaries']['names']
         with patch.object(self.native,'execute',side_effect=ValueError('failed')):
             with self.assertRaises(ValueError):self.native.run(names,now=10000)
-        restarted=FullNativeSync(self.target,self.sync,'local',self.scope,self.root/'state',command=self.native.command)
+        restarted=FullNativeSync(self.target,self.sync,'local',self.scope,self.root/'state',executor=get_executor(), command=self.native.command)
         with patch.object(restarted,'execute') as run:
             self.assertEqual(restarted.run(names,now=10060)['reason'],'retry-wait')
             self.assertFalse(restarted.publish_allowed)
@@ -145,14 +147,14 @@ class NativeSyncTests(unittest.TestCase):
         def execute(*args,**kw):
             self.assertEqual(kw['env']['RIME_SYNC_IDLE_SECONDS'],'30')
             Path(kw['env']['RIME_SYNC_RECEIPT']).write_text(json.dumps({'status':'deferred'}))
-        with patch('client.maintenance.native_sync.subprocess.run',side_effect=execute):
+        with patch('client.platforms.platform_execution.subprocess.run',side_effect=execute):
             result=self.native.run(names,now=10000)
         self.assertEqual(result['status'],'deferred')
         self.assertEqual(result['last_success_at'],0)
         self.assertEqual(json.loads((self.native.state/'schedule.json').read_text())['last_attempt'],0)
 
     def test_policy_validation(self):
-        from client.maintenance.native_sync import load_schedule, DEFAULT_SCHEDULE
+        from client.native.schedule import load_schedule, DEFAULT_SCHEDULE
         path=self.root/'policy.json'
         for values in ({**DEFAULT_SCHEDULE,'idle_seconds':0},
                        {**DEFAULT_SCHEDULE,'interval_seconds':True},

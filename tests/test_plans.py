@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 import client.core.plans as plans
 import client.cli as cli
 import client.application.runtime as runtime
-from client.maintenance.native_sync import DEFAULT_SCHEDULE
+from client.native.schedule import DEFAULT_SCHEDULE
 from client.platforms.platform_execution import get_executor, WindowsExecutor, UnixExecutor
 
 

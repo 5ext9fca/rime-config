@@ -18,7 +18,7 @@ def powershell_command(payload):
 
 
 def manage_windows(action, args, script, target=None):
-    from client.services.service import command, run
+    from client.services.definition import command, run
     payload = {'operation': action}
     if action == 'install':
         argv = command(args, script, target,runner=True)

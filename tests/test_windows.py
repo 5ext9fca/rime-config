@@ -14,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import client.storage.file_lock as file_lock
 import client.config.paths as paths
-import client.services.service as service
+import client.services.definition as service
 import client.storage.config_paths as sync
 from client.storage.filesystem import atomic_write
 import client.cli as cli

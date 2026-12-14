@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from client.maintenance.dictionary_bootstrap import ensure, publish_new
+from client.platforms.dictionary_bootstrap import ensure, publish_new
 from client.application.dictionaries import validate_snapshot
 
 MACOS_MANAGERS = [base/'Squirrel.app/Contents/MacOS/rime_dict_manager' for base in
@@ -103,7 +103,7 @@ class BootstrapTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith('linux') and __import__('ctypes.util',fromlist=['find_library']).find_library('rime'),'Requires librime')
     def test_levers_worker_uses_isolated_native_api(self):
         import ctypes.util
-        import client.maintenance.dictionary_bootstrap as dictionary_bootstrap
+        import client.platforms.dictionary_bootstrap as dictionary_bootstrap
         def build(stage,name):
             subprocess.run([sys.executable,str(Path(dictionary_bootstrap.__file__)), '--worker',ctypes.util.find_library('rime'),str(stage),name],check=True,capture_output=True)
         self.assertEqual(self.run_bootstrap(build),['remote_only'])

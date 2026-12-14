@@ -119,7 +119,7 @@ def _run(deployer, target, sync_dir, device, names, session, idle_provider=None,
     from client.maintenance.idle import IdleProvider
     provider=idle_provider or IdleProvider("windows")
     if not provider.observe(idle_threshold).permits_maintenance:return {"status":"deferred","reason":"input-active-or-unknown"}
-    from client.maintenance.dictionary_bootstrap import ensure
+    from client.platforms.dictionary_bootstrap import ensure
     ensure(target,sync_dir,device,names,session,'windows',deployer=deployer)
     # Native /sync backs up top-level YAML/TXT as well. Preserve old copies,
     # but never add these files to the personal configuration upload scope.

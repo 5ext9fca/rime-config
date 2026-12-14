@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from client.maintenance.idle import IdleProvider,Observation
 from client.core.plans import maintenance
-from client.maintenance.native_sync import DEFAULT_SCHEDULE
+from client.native.schedule import DEFAULT_SCHEDULE
 
 ROOT=Path(__file__).resolve().parents[1]
 

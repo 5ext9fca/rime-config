@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from client.cli import main, parse_args
-from client.services.service import command
+from client.services.definition import command
 from server.__main__ import main as admin
 
 

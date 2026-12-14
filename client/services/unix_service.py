@@ -7,7 +7,7 @@ from pathlib import Path
 def manage_unix(action, args, script, target, system):
     from client.storage.filesystem import atomic_write
     from client.storage.config_paths import safe_path
-    from client.services.service import command, render, run, owned, UNIT, LABEL
+    from client.services.definition import command, render, run, owned, UNIT, LABEL
     home = Path.home()
     if system == 'Darwin':
         path = home / 'Library/LaunchAgents' / (LABEL + '.plist')

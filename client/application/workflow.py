@@ -62,7 +62,9 @@ def run_cycle(
     ) and not args.third_party_only:
         if not device_id or not (remote_active or args.dictionary_store):
             raise ValueError("全量原生同步需要设备身份及远端或共享目录同步")
-        from client.maintenance.native_sync import FullNativeSync, load_schedule
+        from client.native.manager import FullNativeSync
+        from client.native.schedule import load_schedule
+        from client.platforms.platform_execution import get_executor
 
         native = FullNativeSync(
             target,
@@ -74,6 +76,7 @@ def run_cycle(
             deployer=args.weasel_deployer,
             policy=load_schedule(args.native_sync_config),
             builtin=args.native_sync_builtin,
+            executor=get_executor(),
         )
         if args.plan_json:
             import io

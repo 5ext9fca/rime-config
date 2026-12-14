@@ -25,7 +25,7 @@ class UnixExecutor:
         if deployer:
             raise ValueError('小狼毫原生入口只能在 Windows 执行')
         if argv is None:
-            from client.maintenance.builtin_native import run
+            from client.platforms.builtin_native import run
             return run(self.platform,target,sync_dir,device,names,session,idle_seconds,idle_provider=self.idle_provider)
         from client.storage.snapshots import checked
         receipt = session / 'receipt.json'

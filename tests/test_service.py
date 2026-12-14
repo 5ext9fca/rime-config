@@ -12,7 +12,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import client.services.service as service
+import client.services.definition as service
+import client.services.service as dispatcher
 import client.cli as cli
 import client.application.runtime as runtime
 
@@ -64,7 +65,7 @@ class ServiceTests(unittest.TestCase):
         return self.root / 'xdg/systemd/user' / service.UNIT
 
     def manage(self, action='install'):
-        return service.manage(action, self.args, self.script, self.root / 'Rime')
+        return dispatcher.manage(action, self.args, self.script, self.root / 'Rime')
 
     def test_linux_install_update_and_uninstall(self):
         self.assertEqual(self.manage(), 0)
@@ -202,7 +203,7 @@ class ServiceTests(unittest.TestCase):
         for action in ('status', 'uninstall'):
             with patch.object(sys, 'argv', ['sync.py', 'service', action]), \
                     patch('client.config.identity.load_identity', side_effect=AssertionError('must not load')), \
-                    patch.object(service, 'manage', return_value=0) as manage:
+                    patch.object(dispatcher, 'manage', return_value=0) as manage:
                 self.assertEqual(cli.main(), 0)
                 self.assertEqual(manage.call_args.args[0], action)
 

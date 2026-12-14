@@ -145,12 +145,13 @@ class RemoteTests(ServerFixture):
 
     def test_snapshot_only_retry_preserves_native_quarantine(self):
         from client.application.dictionaries import exchange
-        from client.maintenance.native_sync import FullNativeSync
+        from client.native.manager import FullNativeSync
+        from client.platforms.platform_execution import get_executor
         root = self.root / 'a'
         target = root / 'rime'
         sync = target / 'sync'
         native = FullNativeSync(target, sync, 'a', self.root / 'scope.json',
-                                root / 'native-all', command=json.dumps([sys.executable]))
+                                root / 'native-all', executor=get_executor(), command=json.dumps([sys.executable]))
         def interrupt(*args):
             (sync / 'a').mkdir(parents=True)
             (sync / 'a/rime_ice.userdb.txt').write_bytes(snapshot('a'))
@@ -493,11 +494,12 @@ class RemoteTests(ServerFixture):
     def test_remote_only_dictionary_first_landing_and_upload(self):
         import subprocess
         native_platform='macos' if sys.platform=='darwin' else 'linux'
-        from client.maintenance.native_sync import FullNativeSync
-        from client.maintenance.dictionary_bootstrap import ensure
+        from client.native.manager import FullNativeSync
+        from client.platforms.platform_execution import get_executor
+        from client.platforms.dictionary_bootstrap import ensure
         self.assertEqual(self.upload(dictionaries={'rime_ice':remote.encode(snapshot('a'))})[0],200)
         root=self.root/'b';target=root/'rime';target.mkdir(exist_ok=True);(target/'installation.yaml').write_text('installation_id: b\n')
-        native=FullNativeSync(target,target/'sync','b',self.root/'scope.json',root/'native',builtin=True)
+        native=FullNativeSync(target,target/'sync','b',self.root/'scope.json',root/'native',executor=get_executor(), builtin=True)
         class RealIsolatedExecutor:
             platform=native_platform
             def observe_idle(self,threshold,delegated=False):

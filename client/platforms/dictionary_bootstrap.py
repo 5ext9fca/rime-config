@@ -67,7 +67,7 @@ def native_builder(platform,deployer=None):
 
 
 def ensure(target,sync_dir,device,names,session,platform,deployer=None,builder=None):
-    from client.maintenance.native_sync import database_names
+    from client.storage.inventory import database_names
     target=Path(target);sync_dir=Path(sync_dir);session=Path(session);component(device)
     current=database_names(target)
     devices=[p.name for p in checked(sync_dir,directory=True).iterdir() if p.is_dir()] if sync_dir.exists() else []
