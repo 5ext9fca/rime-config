@@ -127,7 +127,7 @@ class NativeWindowsTests(unittest.TestCase):
             try:
                 with self.assertRaises(ValueError):
                     sync.safe_path(junction, 'sentinel.txt')
-                from client.application.dictionaries import checked
+                from client.sync.exchange import checked
                 with self.assertRaises(ValueError):
                     checked(junction / 'sentinel.txt')
                 self.assertEqual(sentinel.read_text(), 'unchanged')

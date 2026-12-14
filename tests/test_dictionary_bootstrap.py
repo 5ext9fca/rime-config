@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from client.platforms.dictionary_bootstrap import ensure, publish_new
-from client.application.dictionaries import validate_snapshot
+from client.sync.exchange import validate_snapshot
 
 MACOS_MANAGERS = [base/'Squirrel.app/Contents/MacOS/rime_dict_manager' for base in
                   (Path('/Library/Input Methods'), Path.home()/'Library/Input Methods')]

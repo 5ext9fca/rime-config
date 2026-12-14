@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT))
 from server.app import create_app
-import client.application.cloud_sync as remote
+import client.sync.cloud as remote
 import client.transport.http_transport as http_transport
 from test_dictionary_bootstrap import NATIVE_MANAGER
 
@@ -144,7 +144,7 @@ class RemoteTests(ServerFixture):
                                   root / 'state', transport=kw.pop('transport', self.transport(device)), force=True, **kw)
 
     def test_snapshot_only_retry_preserves_native_quarantine(self):
-        from client.application.dictionaries import exchange
+        from client.sync.exchange import exchange
         from client.native.manager import FullNativeSync
         from client.platforms.platform_execution import get_executor
         root = self.root / 'a'

@@ -37,7 +37,7 @@ def run_cycle(
         args.third_party_config, scope + automation["deployment"]["watch_files"]
     )
     from client.transport.http_transport import load_remote
-    from client.application.cloud_sync import synchronize
+    from client.sync.cloud import synchronize
     from client.transport.remote_errors import RemoteError
 
     remote_config = (
@@ -184,7 +184,7 @@ def run_cycle(
             native = NativeOutcome.deferred("resource-recovery", dictionary_scope["names"])
 
     def rotate_token():
-        from client.providers.token_refresh import refresh
+        from client.sync.token_refresh import refresh
         from client.transport.http_transport import request
 
         refresh(remote_config, device_config_path, state / "token", request)
@@ -217,7 +217,7 @@ def run_cycle(
             return {"status": "failed", "reason": "remote-error"}
 
     def run_dictionaries():
-        from client.application.dictionaries import exchange
+        from client.sync.exchange import exchange
 
         outcome, _ = exchange(
             args.rime_sync_dir or target / "sync",

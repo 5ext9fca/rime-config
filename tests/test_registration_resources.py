@@ -11,7 +11,7 @@ from test_server_remote import ServerFixture
 from server import credentials, database, devices
 from client.resources import policy as third_party, upstream, transaction
 from client.resources.update import update
-from client.config.identity import initialize
+from client.sync.registration import initialize
 from client.transport.remote_errors import RemoteError
 from client.storage.filesystem import atomic_stream
 

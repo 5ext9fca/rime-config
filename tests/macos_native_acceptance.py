@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from client.application.dictionaries import exchange, validate_snapshot, checked
+from client.sync.exchange import exchange, validate_snapshot, checked
 from client.storage.config_paths import safe_path
 
 

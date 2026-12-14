@@ -19,9 +19,9 @@ sys.path[:0]=[str(ROOT),str(ROOT)]
 from server import backups, credentials, database as schema, scopes
 from server.app import create_app
 from test_server_remote import ServerFixture
-import client.application.cloud_sync as remote
+import client.sync.cloud as remote
 import client.transport.http_transport as http_transport
-import client.providers.token_refresh as token_refresh
+import client.sync.token_refresh as token_refresh
 
 import client.deployment.manager as deployment
 import client.maintenance.logs as logs

@@ -11,7 +11,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import client.config.identity as identity
-import client.application.cloud_sync as remote
+import client.sync.cloud as remote
+from client.sync.registration import initialize
+import urllib.request
 import client.transport.http_transport as http_transport
 import client.cli as cli
 import client.application.runtime as runtime
@@ -47,7 +49,7 @@ class IdentityTests(unittest.TestCase):
             patch.object(sys, "stdin", io.StringIO(self.token + "\n")),
             contextlib.redirect_stdout(output),
         ):
-            result = identity.initialize(
+            result = initialize(
                 self.path,
                 self.target,
                 token_stdin=True,
@@ -67,18 +69,18 @@ class IdentityTests(unittest.TestCase):
             patch.object(sys, "stdin", io.StringIO()),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            identity.initialize(self.path, self.target, remote_path=self.remote)
+            initialize(self.path, self.target, remote_path=self.remote)
         self.assertEqual(identity.load_identity(self.path), value)
 
     def test_wrong_id_and_invalid_token_do_not_overwrite(self):
         value = self.init()
         with self.assertRaises(ValueError):
-            identity.initialize(
+            initialize(
                 self.path, self.target, "wrong-device", remote_path=self.remote
             )
         with patch.object(self.request, "return_value", dict(device="wrong")):
             with self.assertRaises(ValueError):
-                identity.initialize(
+                initialize(
                     self.path,
                     self.target,
                     token_stdin=True,
@@ -182,7 +184,7 @@ class IdentityTests(unittest.TestCase):
         }
         with (
             patch.dict(os.environ, {"TEST_RIME_TOKEN": "old-token-" + "y" * 40}),
-            patch.object(remote.urllib.request, "build_opener") as opener,
+            patch.object(urllib.request, "build_opener") as opener,
         ):
             opener.return_value.open.return_value = response
             http_transport.request(config, "GET")

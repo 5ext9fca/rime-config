@@ -20,7 +20,8 @@ def run(args):
         paths_input = args.paths_config or args.config_dir / "paths.json"
         if not args.paths_config and not paths_input.exists():
             paths_input = template("paths.json")
-        from client.config.identity import load_identity, initialize
+        from client.config.identity import load_identity
+        from client.sync.registration import initialize
 
         device_config_path = Path(os.path.abspath(args.device_config.expanduser()))
         identity = load_identity(device_config_path)

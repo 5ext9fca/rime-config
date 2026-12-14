@@ -1,25 +1,31 @@
-from client.core.dictionary_format import component, validate_snapshot
-from client.storage.snapshots import checked, snapshots
-
 """Exchange Rime-owned text snapshots, never live userdb files or third-party data."""
+
 import contextlib
-from client.storage.file_lock import lock_exclusive
-import json
 import os
-from pathlib import Path
-import re
-import subprocess
 import time
 import uuid
+from pathlib import Path
 
-from client.storage.filesystem import atomic_write, is_link
-from client.storage.config_paths import windows_reserved
+from client.core.dictionary_format import component
+from client.core.dictionary_format import validate_snapshot as validate_snapshot
+from client.native.outcome import NativeOutcome, capture_exports
+from client.storage.file_lock import lock_exclusive
+from client.storage.filesystem import atomic_write
+from client.storage.snapshots import checked, snapshots
 
 
-from client.native.outcome import NativeOutcome, snapshot_permission
-
-
-def exchange(sync_dir, store, device, state, dry_run=False, names=None, native=None, *, native_state=None, return_outcome=False):
+def exchange(
+    sync_dir,
+    store,
+    device,
+    state,
+    dry_run=False,
+    names=None,
+    native=None,
+    *,
+    native_state=None,
+    return_outcome=False,
+):
     """Pull other devices, let Rime merge/export, then publish only this device."""
     component(device)
     if names is not None:
@@ -84,12 +90,23 @@ def exchange(sync_dir, store, device, state, dry_run=False, names=None, native=N
             outcome = native
         elif native and not dry_run:
             native.run(names)
-            outcome = NativeOutcome(getattr(native, 'application', {}), native.publish_allowed)
+            outcome = NativeOutcome(
+                getattr(native, "application", {}), native.publish_allowed
+            )
         else:
-            outcome = snapshot_permission(native_state or state.parent / "native-all", names or [])
-        outgoing = snapshots(sync_dir, [device], names) if outcome.publish_allowed else {}
+            outcome = None
+        outcome, outgoing = capture_exports(
+            native_state or state.parent / "native-all",
+            sync_dir,
+            device,
+            names,
+            outcome,
+            dry_run,
+        )
         pushed = transfer(outgoing, store, "push")
-        if not outgoing and not native:
+        if not outcome.publish_allowed:
+            print("本机词典尚未通过原生验证，暂缓发布。", flush=True)
+        elif not outgoing and not native:
             print("个人词典尚无本机快照：请在 Rime 中执行“同步用户资料”。", flush=True)
         elif not native and pulled:
             print(

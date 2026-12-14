@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from unittest.mock import patch
 import subprocess
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import client.application.dictionaries as d
+import client.sync.exchange as d
 
 
 def snapshot(device, word='测试'):
@@ -29,6 +29,16 @@ class DictionaryTests(unittest.TestCase):
 
     def exchange(self, **kw):
         return d.exchange(self.local, self.store, 'a', self.state, **kw)
+
+    def test_native_writer_excludes_snapshot_publication(self):
+        from client.storage.file_lock import lock_exclusive
+        native = self.state.parent / 'native-all'
+        native.mkdir()
+        with (native / 'native.lock').open('a') as lock:
+            lock_exclusive(lock)
+            with self.assertRaises(OSError):
+                self.exchange()
+        self.assertFalse((self.store / 'a/luna_pinyin.userdb.txt').exists())
 
     def test_two_way_snapshots_and_no_third_party(self):
         self.write(self.local / 'a/thirdparty.dict.yaml', b'library')

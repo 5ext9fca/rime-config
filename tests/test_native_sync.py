@@ -12,7 +12,7 @@ from client.storage.inventory import native_names
 from client.native.manager import FullNativeSync
 from client.platforms.platform_execution import get_executor
 from client.platforms.windows.weasel_sync import verify_log
-from client.application.dictionaries import exchange
+from client.sync.exchange import exchange
 
 
 def snapshot(device, name):
