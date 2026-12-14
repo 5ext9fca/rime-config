@@ -64,46 +64,21 @@ def exchange(
             / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
         )
 
-        def transfer(files, destination, direction):
-            planned = []
-            for name, data in files.items():
-                target = checked(destination / name)
-                if target.exists() and target.read_bytes() == data:
-                    continue
-                planned.append((name, target, data))
-            for name, target, data in planned:
-                print(f"dictionary-{direction}\t{name}", flush=True)
-                if not dry_run:
-                    if target.exists():
-                        backup = checked(session / direction / name)
-                        atomic_write(backup, target.read_bytes())
-                    atomic_write(target, data)
-            return len(planned)
-
         # Preflight both directions before touching either side.
         for name in incoming:
             checked(sync_dir / name)
         for name in outgoing:
             checked(store / name)
-        pulled = transfer(incoming, sync_dir, "pull")
-        if isinstance(native, NativeOutcome):
-            outcome = native
-        elif native and not dry_run:
-            native.run(names)
-            outcome = NativeOutcome(
-                getattr(native, "application", {}), native.publish_allowed
-            )
-        else:
-            outcome = None
-        outcome, outgoing = capture_exports(
+        pulled = transfer(session, dry_run, incoming, sync_dir, "pull")
+        outcome, outgoing = collect_exports(
+            native,
             native_state or state.parent / "native-all",
             sync_dir,
             device,
             names,
-            outcome,
             dry_run,
         )
-        pushed = transfer(outgoing, store, "push")
+        pushed = transfer(session, dry_run, outgoing, store, "push")
         if not outcome.publish_allowed:
             print("本机词典尚未通过原生验证，暂缓发布。", flush=True)
         elif not outgoing and not native:
@@ -120,3 +95,40 @@ def exchange(
         if return_outcome:
             return outcome, outgoing
         return pulled, pushed
+
+
+def transfer(session, dry_run, files, destination, direction):
+    planned = []
+    for name, data in files.items():
+        target = checked(destination / name)
+        if target.exists() and target.read_bytes() == data:
+            continue
+        planned.append((name, target, data))
+    for name, target, data in planned:
+        print(f"dictionary-{direction}\t{name}", flush=True)
+        if not dry_run:
+            if target.exists():
+                backup = checked(session / direction / name)
+                atomic_write(backup, target.read_bytes())
+            atomic_write(target, data)
+    return len(planned)
+
+
+def collect_exports(native, state, sync_dir, device, names, dry_run):
+    if isinstance(native, NativeOutcome):
+        outcome = native
+    elif native and not dry_run:
+        native.run(names)
+        outcome = NativeOutcome(
+            getattr(native, "application", {}), native.publish_allowed
+        )
+    else:
+        outcome = None
+    return capture_exports(
+        state,
+        sync_dir,
+        device,
+        names,
+        outcome,
+        dry_run,
+    )

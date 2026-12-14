@@ -98,7 +98,23 @@ def deploy(
             )
             if result["status"] == "success" and actual != value:
                 raise ValueError("Resources changed during deployment")
-            record.update(result)
+            if result["status"] not in ("success", "deferred"):
+                raise ValueError("无效的部署结果")
+            record.update(
+                {
+                    key: result[key]
+                    for key in (
+                        "status",
+                        "reason",
+                        "pid",
+                        "frontend_pid",
+                        "input_service_probe",
+                        "log",
+                        "task_summary",
+                    )
+                    if key in result
+                }
+            )
             if result["status"] == "success":
                 record.update(fingerprint=value, completed_at=time.time())
             else:

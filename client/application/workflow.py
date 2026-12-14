@@ -16,15 +16,28 @@ from client.storage.filesystem import atomic_write
 
 
 def run_cycle(
-    args, target, state, device_config_path, force_refresh, force_remote, resolution
+    args,
+    target,
+    state,
+    device_config_path,
+    force_refresh,
+    force_remote,
+    resolution,
+    *,
+    logging=None,
 ):
     ctx = observe(args, target, state, device_config_path)
+    if logging:
+        logging(ctx.automation["logs"])
     plan = plan_cycle(ctx, preview=args.plan_json)
     if args.plan_json:
         print(dumps(plan))
         return 0
 
     def prepare():
+        if ctx.native and not ctx.dry_run:
+            if ctx.native.prepare(False) != ctx.scope:
+                raise ValueError("原生同步范围变化，请重新生成本轮计划")
         pending, resources = resource_handlers(ctx, force_refresh)
         return {
             **personal_handlers(ctx, pending, force_remote, resolution),

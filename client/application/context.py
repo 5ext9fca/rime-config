@@ -1,7 +1,6 @@
 """Resolve and validate one round. Reload policies on every watch iteration."""
 
 import contextlib
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -45,49 +44,13 @@ def observe(args, target, state, device_config_path):
     from client.config.automation import load as load_automation
 
     automation = load_automation(args.automation_config)
-    if args.watch and not args.dry_run and automation["logs"]["enabled"]:
-        from client.maintenance.logs import DailyLog
-
-        if not isinstance(sys.stdout, DailyLog):
-            sys.stdout = sys.stderr = DailyLog(state / "logs", automation["logs"])
-        else:
-            sys.stdout.policy = automation["logs"]
     from client.resources.policy import load_config
 
     third_party_config = load_config(
         args.third_party_config, scope + automation["deployment"]["watch_files"]
     )
-    from client.config.remote import load_remote
-
-    remote_config = (
-        {"enabled": False} if args.third_party_only else load_remote(args.remote_config)
-    )
-    identity = load_identity(device_config_path)
-    device_id = args.device_id or identity.get("installation_id")
-    if identity and args.device_id and args.device_id != identity["installation_id"]:
-        raise ValueError(
-            "--device-id 与私有设备配置不一致，请为另一设备指定独立 --device-config"
-        )
-    if identity:
-        remote_config["token"] = identity["token"]
-    if args.dictionary_store and not device_id:
-        raise ValueError(
-            "共享目录同步需要安装 ID，请先 rime-sync init 或指定 --device-id"
-        )
-    remote_active = remote_config["enabled"] and not args.third_party_only
-    if remote_active and not identity:
-        raise ValueError("请先运行 rime-sync init")
-    if remote_active and not device_id:
-        raise ValueError("服务端同步需要安装 ID，请先运行 rime-sync init")
-    if remote_active and args.dictionary_store:
-        raise ValueError("服务端模式与 --dictionary-store 共享目录模式不能同时启用")
-    if (
-        not remote_active
-        and not args.third_party_only
-        and not args.dictionary_store
-        and (args.device_id or args.rime_sync_dir)
-    ):
-        raise ValueError("个人词典选项需要启用服务端同步或 --dictionary-store")
+    remote_config, device_id = personal_config(args, device_config_path)
+    remote_active = remote_config["enabled"]
     native = None
     if (
         args.native_sync_all_command or args.weasel_deployer or args.native_sync_builtin
@@ -109,13 +72,13 @@ def observe(args, target, state, device_config_path):
             builtin=args.native_sync_builtin,
             executor=get_executor(),
         )
-        if args.plan_json:
+        if args.plan_json or not args.dry_run:
             import io
 
             with contextlib.redirect_stdout(io.StringIO()):
                 project_scope = native.prepare(True)
         else:
-            project_scope = native.prepare(args.dry_run)
+            project_scope = native.prepare(True)
     check = args.third_party_check
     adopt = args.adopt_third_party
     if (check or adopt) and not third_party_config["enabled"]:
@@ -147,3 +110,38 @@ def observe(args, target, state, device_config_path):
         check=check,
         adopt=adopt,
     )
+
+
+def personal_config(args, device_config_path):
+    from client.config.remote import load_remote
+
+    remote_config = (
+        {"enabled": False} if args.third_party_only else load_remote(args.remote_config)
+    )
+    identity = load_identity(device_config_path)
+    device_id = args.device_id or identity.get("installation_id")
+    if identity and args.device_id and args.device_id != identity["installation_id"]:
+        raise ValueError(
+            "--device-id 与私有设备配置不一致，请为另一设备指定独立 --device-config"
+        )
+    if identity:
+        remote_config["token"] = identity["token"]
+    if args.dictionary_store and not device_id:
+        raise ValueError(
+            "共享目录同步需要安装 ID，请先 rime-sync init 或指定 --device-id"
+        )
+    remote_active = remote_config["enabled"] and not args.third_party_only
+    if remote_active and not identity:
+        raise ValueError("请先运行 rime-sync init")
+    if remote_active and not device_id:
+        raise ValueError("服务端同步需要安装 ID，请先运行 rime-sync init")
+    if remote_active and args.dictionary_store:
+        raise ValueError("服务端模式与 --dictionary-store 共享目录模式不能同时启用")
+    if (
+        not remote_active
+        and not args.third_party_only
+        and not args.dictionary_store
+        and (args.device_id or args.rime_sync_dir)
+    ):
+        raise ValueError("个人词典选项需要启用服务端同步或 --dictionary-store")
+    return remote_config, device_id

@@ -8,12 +8,10 @@ import hashlib
 import json
 import os
 import time
-import uuid
 from pathlib import Path
 
 from client.core.dictionary_format import component
 from client.core.plans import maintenance
-from client.core.receipts import native_receipt
 from client.native.schedule import DEFAULT_SCHEDULE, read_schedule
 from client.native.scope import NativeScope
 from client.storage.file_lock import lock_exclusive
@@ -230,12 +228,8 @@ class FullNativeSync:
                 raise
 
     def execute(self, names, expected):
-        session = self.state / "runs" / uuid.uuid4().hex
-        session.mkdir(parents=True)
-        # Snapshot backups are safe while Rime is live; never copy live DBs.
-        before = snapshots(self.sync_dir, [self.device], names)
-        for key, data in before.items():
-            atomic_write(session / "before" / key, data)
+        from client.native.session import execute_session
+
         if self.builtin or self.deployer:
             # Include scoped remote-only names in bootstrap and native completion
             # evidence; command wrappers retain their existing contract.
@@ -243,53 +237,4 @@ class FullNativeSync:
         if not expected <= set(names):
             self.prepare()
             raise ValueError("原生词典范围在本轮变化，请重新核对授权")
-        result = {"status": "running", "mode": "native-all", "names": sorted(expected)}
-        atomic_write(session / "result.json", json.dumps(result).encode())
-        try:
-            current = self.check(names)
-            if not current <= expected:
-                raise ValueError("原生数据库范围变化，请重新核对授权")
-            evidence = self.executor.native(
-                argv=self.argv,
-                deployer=self.deployer,
-                target=self.target,
-                sync_dir=self.sync_dir,
-                device=self.device,
-                names=expected,
-                session=session,
-                idle_seconds=self.policy["idle_seconds"],
-            )
-            native_receipt(evidence, expected)
-            if evidence.get("status") == "deferred":
-                result.update(status="deferred", completed_at=time.time())
-                return result
-            self.check(names)
-            exported = snapshots(self.sync_dir, [self.device], names)
-            if not expected <= {
-                Path(k).name.removesuffix(".userdb.txt") for k in exported
-            }:
-                raise ValueError("原生同步缺少本机导出快照")
-            # /sync only merges dictionaries which have a native database.
-            pending = native_names(self.target, self.sync_dir) - expected
-            if pending:
-                raise ValueError(
-                    "以下快照尚无本机用户数据库，不能宣称已导入: "
-                    + ", ".join(sorted(pending))
-                )
-            result.update(status="success", completed_at=time.time(), evidence=evidence)
-            print("原生全量同步完成: " + ", ".join(sorted(expected)), flush=True)
-            return result
-        except BaseException as exc:
-            reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
-            result.update(status="failed", completed_at=time.time(), error=reason)
-            print("原生全量同步未完成: " + reason, flush=True)
-            raise
-        finally:
-            atomic_write(
-                session / "result.json",
-                json.dumps(result, ensure_ascii=False, indent=2).encode(),
-            )
-            atomic_write(
-                self.state / "latest.json",
-                json.dumps(result, ensure_ascii=False, indent=2).encode(),
-            )
+        return execute_session(self, names, expected)

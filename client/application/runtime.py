@@ -2,10 +2,11 @@
 
 import hashlib
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
+from pathlib import Path
+
 from client.project import configure
 
 
@@ -15,61 +16,11 @@ def run(args):
             from client.services.service import manage
 
             return manage(args.action, args, None)
-        from client.project import template
-
-        paths_input = args.paths_config or args.config_dir / "paths.json"
-        if not args.paths_config and not paths_input.exists():
-            paths_input = template("paths.json")
-        from client.config.identity import load_identity
+        from client.config.paths import remember_target
         from client.sync.registration import initialize
 
-        device_config_path = Path(os.path.abspath(args.device_config.expanduser()))
-        identity = {} if args.command == "target" else load_identity(device_config_path)
-        if (
-            args.command == "target"
-            and args.action == "discover"
-            and args.target is None
-        ):
-            from client.config.identity import target_hint
-
-            identity = {"target": target_hint(device_config_path)}
-        from client.config.paths import (
-            load_paths,
-            resolve_target,
-            remember_target,
-        )
-
-        paths_config = load_paths(paths_input)
-        paths_state = Path(
-            os.path.abspath(
-                (
-                    args.paths_state or device_config_path.parent / "paths.local.json"
-                ).expanduser()
-            )
-        )
-        if paths_state == device_config_path:
-            raise ValueError("路径记忆文件不能与身份文件重叠")
-        target, target_origin = resolve_target(
-            paths_config,
-            paths_state,
-            args.target,
-            identity.get("target"),
-            args.command == "target" and args.action == "rediscover",
-        )
-        if target in device_config_path.parents:
-            raise ValueError("设备身份不能放入实际 Rime 目录")
-        if paths_state == target or target in paths_state.parents:
-            raise ValueError("路径记忆文件不能放入实际 Rime 目录")
-        if args.config_dir == target or target in args.config_dir.parents:
-            raise ValueError("配置根目录不能位于 Rime 实际目录")
-        if args.command != "target":
-            from client.project import POLICIES
-
-            for key in POLICIES:
-                custom = getattr(args, key, None)
-                if custom and target in custom.expanduser().resolve().parents:
-                    raise ValueError("客户端策略和连接文件不能位于实际 Rime 目录")
-            configure(args, create=not args.dry_run)
+        target, target_origin, paths_state, device_config_path = resolve_paths(args)
+        prepare_policies(args, target)
         if args.command == "service":
             from client.services.service import manage
 
@@ -110,43 +61,111 @@ def run(args):
             from client.application.deployment_test import run
 
             return run(args, target, state)
-        force_refresh = args.force or args.refresh_resources
-        force_remote = args.command == "sync" or args.sync_on_start
-        resolution = args.resolve
-        from client.application.workflow import run_cycle
+        from client.maintenance.logs import watch_logging
 
-        if args.watch:
-            from client.storage.config_paths import safe_path
-            from client.storage.file_lock import lock_exclusive
-
-            safe_path(state)
-            state.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with safe_path(state, "watch.lock").open("a") as stream:
-                lock_exclusive(stream)
-                while True:
-                    run_cycle(
-                        args,
-                        target,
-                        state,
-                        device_config_path,
-                        force_refresh,
-                        force_remote,
-                        resolution,
-                    )
-                    force_refresh = force_remote = False
-                    resolution = None
-                    time.sleep(args.interval)
-        return run_cycle(
-            args,
-            target,
-            state,
-            device_config_path,
-            force_refresh,
-            force_remote,
-            resolution,
-        )
+        with watch_logging(args.watch, state) as logging:
+            return run_cycles(args, target, state, device_config_path, logging)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         print(f"同步失败: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 0
+
+
+def resolve_paths(args):
+    from client.project import template
+
+    paths_input = args.paths_config or args.config_dir / "paths.json"
+    if not args.paths_config and not paths_input.exists():
+        paths_input = template("paths.json")
+    from client.config.identity import load_identity
+
+    device_config_path = Path(os.path.abspath(args.device_config.expanduser()))
+    identity = {} if args.command == "target" else load_identity(device_config_path)
+    if args.command == "target" and args.action == "discover" and args.target is None:
+        from client.config.identity import target_hint
+
+        identity = {"target": target_hint(device_config_path)}
+    from client.config.paths import (
+        load_paths,
+        resolve_target,
+    )
+
+    paths_config = load_paths(paths_input)
+    paths_state = Path(
+        os.path.abspath(
+            (
+                args.paths_state or device_config_path.parent / "paths.local.json"
+            ).expanduser()
+        )
+    )
+    if paths_state == device_config_path:
+        raise ValueError("路径记忆文件不能与身份文件重叠")
+    target, target_origin = resolve_target(
+        paths_config,
+        paths_state,
+        args.target,
+        identity.get("target"),
+        args.command == "target" and args.action == "rediscover",
+    )
+    validate_locations(target, device_config_path, paths_state, args.config_dir)
+    return target, target_origin, paths_state, device_config_path
+
+
+def validate_locations(target, device_config_path, paths_state, config_dir):
+    if target in device_config_path.parents:
+        raise ValueError("设备身份不能放入实际 Rime 目录")
+    if paths_state == target or target in paths_state.parents:
+        raise ValueError("路径记忆文件不能放入实际 Rime 目录")
+    if config_dir == target or target in config_dir.parents:
+        raise ValueError("配置根目录不能位于 Rime 实际目录")
+
+
+def prepare_policies(args, target):
+    if args.command != "target":
+        from client.project import POLICIES
+
+        for key in POLICIES:
+            custom = getattr(args, key, None)
+            if custom and target in custom.expanduser().resolve().parents:
+                raise ValueError("客户端策略和连接文件不能位于实际 Rime 目录")
+        configure(args, create=not args.dry_run)
+
+
+def run_cycles(args, target, state, device_config_path, logging):
+    force_refresh = args.force or args.refresh_resources
+    force_remote = args.command == "sync" or args.sync_on_start
+    resolution = args.resolve
+    from client.application.workflow import run_cycle
+
+    if args.watch:
+        from client.storage.config_paths import safe_path
+        from client.storage.file_lock import lock_exclusive
+
+        safe_path(state)
+        state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with safe_path(state, "watch.lock").open("a") as stream:
+            lock_exclusive(stream)
+            while True:
+                run_cycle(
+                    args,
+                    target,
+                    state,
+                    device_config_path,
+                    force_refresh,
+                    force_remote,
+                    resolution,
+                    logging=logging,
+                )
+                force_refresh = force_remote = False
+                resolution = None
+                time.sleep(args.interval)
+    return run_cycle(
+        args,
+        target,
+        state,
+        device_config_path,
+        force_refresh,
+        force_remote,
+        resolution,
+    )

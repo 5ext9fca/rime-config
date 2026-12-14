@@ -12,7 +12,6 @@ def update(
 ):
     import time
 
-    from client.maintenance.lock import maintenance_lock
     from client.resources.policy import RefreshError, fingerprint
     from client.storage.file_lock import lock_exclusive
 
@@ -64,17 +63,9 @@ def update(
                 and now < last["next_attempt"]
             ):
                 return "waiting" if last.get("blocked") else "not-due"
-            plan = read(pending)
-            if (
-                force
-                or check
-                or adopt
-                or plan.get("config") != key
-                or plan.get("target") != str(target)
-                or now >= plan.get("expires", 0)
-            ):
-                plan = stage(cfg, target, state)
-            expires = plan.pop("expires", now + cfg["interval_seconds"])
+            plan, expires = candidate(
+                cfg, target, state, pending, key, now, force or check or adopt
+            )
             changes = review_candidate(
                 plan, target, pending, consent, review, receipt, check, adopt
             )
@@ -90,15 +81,7 @@ def update(
                     write(pending, dict(plan, expires=expires))
                     later(30)
                     return "deferred"
-                with maintenance_lock(target):
-                    if not idle():
-                        return "deferred"
-                    if any(
-                        sha(resource(target, n), True) != v
-                        for n, v in plan["before"].items()
-                    ):
-                        raise ValueError("暂存后资源已变化")
-                    result = publish(target, state, plan, deploy)
+                result = publish_when_idle(target, state, plan, deploy, idle)
             pending.unlink(missing_ok=True)
             if result != "deferred":
                 review.unlink(missing_ok=True)
@@ -115,3 +98,27 @@ def update(
             later(cfg["retry_seconds"])
             pending.unlink(missing_ok=True)
             raise RefreshError("资源升级失败，保留备份并重试：" + str(exc)) from exc
+
+
+def candidate(cfg, target, state, pending, key, now, refresh):
+    plan = read(pending)
+    if (
+        refresh
+        or plan.get("config") != key
+        or plan.get("target") != str(target)
+        or now >= plan.get("expires", 0)
+    ):
+        plan = stage(cfg, target, state)
+    expires = plan.pop("expires", now + cfg["interval_seconds"])
+    return plan, expires
+
+
+def publish_when_idle(target, state, plan, deploy, idle):
+    from client.maintenance.lock import maintenance_lock
+
+    with maintenance_lock(target):
+        if not idle():
+            return "deferred"
+        if any(sha(resource(target, n), True) != v for n, v in plan["before"].items()):
+            raise ValueError("暂存后资源已变化")
+        return publish(target, state, plan, deploy)
