@@ -35,6 +35,11 @@ class ArchitectureTests(unittest.TestCase):
                 self.assertFalse(any(d.startswith(("client.application", "client.cli")) for d in deps), name)
             if name.startswith(("client.native.", "client.sync.", "client.deployment.", "client.resources.")):
                 self.assertFalse(any(d.startswith("client.platforms.") for d in deps), name)
+            if name.startswith("client.sync."):
+                self.assertFalse(imports.intersection({"urllib.request", "urllib.parse", "http.client"}), name)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                        self.assertNotIn("/rime/v1/", node.value, name)
             if name.startswith("client.core.") and name != "client.core.scope":
                 self.assertFalse(any(d.startswith("client.") and not d.startswith("client.core.") for d in deps), name)
                 self.assertFalse(imports.intersection({"os","subprocess","urllib.request","socket","sqlite3"}), name)

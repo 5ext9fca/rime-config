@@ -23,9 +23,8 @@ def personal_handlers(ctx: CycleContext, recovery_pending, force_remote, resolut
 
     def rotate_token():
         from client.sync.token_refresh import refresh
-        from client.transport.http_transport import request
 
-        refresh(ctx.remote, ctx.device_config_path, ctx.state / "token", request)
+        refresh(ctx.remote, ctx.device_config_path, ctx.state / "token")
 
     def run_remote():
         try:

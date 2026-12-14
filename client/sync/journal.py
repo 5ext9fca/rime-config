@@ -47,15 +47,16 @@ def load(state, binding):
     return baseline_path, baseline, pending_path, pending
 
 
-def finish(pending_path, journal, outgoing):
+def finish(pending_path, journal, outgoing, files):
     candidates = journal["dictionaries"]
     confirmed = journal["confirmed_dictionaries"]
     for snapshot_path in outgoing:
         name = Path(snapshot_path).name.removesuffix(".userdb.txt")
         candidates.pop(name, None)
         confirmed.pop(name, None)
-    if candidates or confirmed:
-        journal["configuration"] = {}
+    for name in files:
+        journal["configuration"].pop(name, None)
+    if candidates or confirmed or journal["configuration"]:
         atomic_write(pending_path, json.dumps(journal, indent=2).encode())
     else:
         pending_path.unlink(missing_ok=True)
@@ -70,14 +71,14 @@ def save_baseline(
         status = "uploaded"
     else:
         status = "unchanged" if phrase.files else "disabled"
-    record = dict(
-        binding=binding,
-        user=acknowledged["user"],
-        revision=acknowledged["revision"],
-        phrase_sync=status,
-        snapshot_transfer="success" if names else "disabled",
-        configuration={**phrase.base, **phrase.merged},
-        dictionaries=dictionaries,
-        dictionary_application=application,
-    )
+    record = {
+        "binding": binding,
+        "user": acknowledged["user"],
+        "revision": acknowledged["revision"],
+        "phrase_sync": status,
+        "snapshot_transfer": "success" if names else "disabled",
+        "configuration": {**phrase.base, **phrase.merged},
+        "dictionaries": dictionaries,
+        "dictionary_application": application,
+    }
     atomic_write(path, json.dumps(record, indent=2).encode())

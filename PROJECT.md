@@ -42,7 +42,8 @@
 | `client/storage/file_lock.py`、`client/platforms/windows/windows_security.py` | 跨进程文件锁及 Windows 私有文件 ACL |
 | `client/config/identity.py` | 安装 ID 和私有设备身份读取 |
 | `client/core/manifest.py`、`client/config/manifest.py` | 纯范围校验与清单读取，`core/scope.py` 保留服务端导入接口 |
-| `client/sync/cloud.py`、`phrase.py`、`journal.py` | 云同步事务、短语合并和回滚、待提交证明及基线 |
+| `client/sync/cloud.py`、`transaction.py`、`commit.py` | 调度与加锁、单轮同步事务、增量提交与确认 |
+| `client/sync/phrase.py`、`journal.py` | 短语三方合并和回滚、待提交证明及基线 |
 | `client/sync/registration.py`、`token_refresh.py`、`authorization.py` | 设备注册、令牌轮换及授权范围核对 |
 | `client/core/merge.py`、`client/transport/` | 纯三方比较、HTTPS 传输和协议编解码 |
 | `client/sync/exchange.py`、`snapshots.py` | 原生个人词典快照交换与应用钩子 |
@@ -133,6 +134,10 @@ GET 返回的本设备快照必须与本地、成功基线、待提交快照或�
 
 ## API
 
+`client/core/protocol.py` 定义 v1 路径、文本编解码、状态响应构造和结构校验。服务端仅通过 `server.shared` 引入。客户端由 `client/config/remote.py` 校验连接配置，`client/transport/api.py` 的 RemoteClient 封装六个操作，HTTPS 层负责写前探测、版本头、响应上限和错误分类。同步业务不拼接 URL。离线测试 `tests/test_interaction.py` 将 urllib 请求转交给 WSGI 和临时 SQLite，不覆盖公网 TLS。
+
+扩权后重新拉取的用户与设备必须匹配首次 GET，修订号不能低于首次 GET，即使还没有本地基线。暂停短语同步期间，词典提交与基线更新均须保留待确认的短语，包括 null。恢复短语同步后再核对并清理。
+
 除注册外的业务请求使用 `Authorization: Bearer <device-token>`。用户和设备身份由服务端令牌配置决定，不接受请求体伪造身份。
 
 - `POST /rime/v1/devices/register` 使用用户注册 Bearer，正文仅 device 和随机 token。成功返回 status=registered、user、device。相同候选幂等，冲突或用户超过 128 个保留 ID 返回 409，全局每分钟超过 60 次返回 429。SQLite enrollment、credentials 和 reserved_tokens 分别保存注册摘要、设备轮换记录和禁用复用的历史摘要。注册维护见[服务端说明](server/README.md#设备令牌与范围维护)。
@@ -141,7 +146,7 @@ GET 返回的本设备快照必须与本地、成功基线、待提交快照或�
 - `configuration` 为空对象或仅含 `custom_phrase.txt`，值为 Base64 编码的 UTF-8 文本或 JSON null。
 - PATCH 词典为 `{"词典名": "Base64 原生快照"}`；GET 词典外层再按设备 ID 分组。服务端校验快照词典名称和 `/user_id`，拒绝超范围文件。
 - 默认请求上限 16 MiB、每用户总状态上限 64 MiB。需要调整时同时修改服务端设置及 Caddy 请求限制；客户端响应上限为 80 MiB。
-- 401：令牌无效；403：超出范围；409：版本冲突；413：超限；503：存储不可用。错误响应不返回词典内容或凭据。
+- 401：令牌无效；403：超出范围；409：状态提交版本冲突、注册冲突或轮换冲突；413：超限；503：存储不可用。错误响应不返回词典内容或凭据。
 
 ## 连接、状态与服务端运行模型
 

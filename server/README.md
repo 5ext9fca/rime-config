@@ -68,6 +68,8 @@ docker compose exec app python -m server devices list hx
 
 ## 设备、令牌与范围维护
 
+遇到 HTTP 409 时按请求路径排查。`PATCH /rime/v1/state` 表示基线过期，客户端下一轮重新拉取合并。`POST /rime/v1/devices/register` 请核对设备 ID、保留数量和令牌占用情况。`POST /rime/v1/token/refresh` 请核对轮换记录和宽限期，保留客户端待确认令牌。
+
 ### 1.2.0 版本要求
 
 运行 `python -m server --version` 查看版本。所有 /rime/ 请求和响应使用 `X-Rime-Sync-Version`，值为完整的三段软件版本。1.x 最低版本为 1.2.0，之后只允许同一大版本。缺失或不兼容的版本在认证前返回 HTTP 400 和 unsupported_version。内部 /healthz 无需版本头。下面的检查不发送令牌。

@@ -1,18 +1,14 @@
-"""UTF-8 wire encoding."""
-import base64
-import binascii
-from client.transport.remote_errors import RemoteError
-def encode(data):
-    return base64.b64encode(data).decode()
+"""Translate wire errors for sync callers."""
+
+from client.core import protocol
+from client.core.protocol import encode
+from client.transport.remote_errors import ProtocolError
+
+__all__ = ["decode", "encode"]
 
 
 def decode(value):
-    if not isinstance(value, str):
-        raise RemoteError('Invalid remote file encoding')
     try:
-        data = base64.b64decode(value, validate=True)
-        data.decode('utf-8-sig')
-        return data
-    except (ValueError, binascii.Error) as exc:
-        raise RemoteError('Invalid remote text') from exc
-
+        return protocol.decode(value)
+    except (TypeError, ValueError) as exc:
+        raise ProtocolError("Invalid remote text") from exc

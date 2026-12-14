@@ -16,6 +16,7 @@ class ServerDependencies(unittest.TestCase):
         }
         allowed = {
             "client.version",
+            "client.core.protocol",
             "client.core.scope",
             "client.core.dictionary_format",
             "client.config.identity",

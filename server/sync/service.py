@@ -1,5 +1,5 @@
 from server.identity.authentication import require
-from server.shared import phrase_files
+from server.shared import phrase_files, protocol
 from server.storage.database import transaction
 from server.sync import repository
 from server.sync import scope as authorization
@@ -31,16 +31,4 @@ def transact(settings, path, scope_path, token, patch=None):
                     config,
                     {device["device"]: values} if values else {},
                 )
-        return {
-            "revision": revision,
-            "user": device["user"],
-            "device": device["device"],
-            "scope": scope,
-            "configuration": {
-                k: v for k, v in state["configuration"].items() if k in configs
-            },
-            "dictionaries": {
-                owner: {k: v for k, v in values.items() if k in names}
-                for owner, values in state["dictionaries"].items()
-            },
-        }
+        return protocol.state_response(device, revision, scope, state, configs, names)

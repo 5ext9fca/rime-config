@@ -57,7 +57,7 @@ def observe(args, target, state, device_config_path):
     third_party_config = load_config(
         args.third_party_config, scope + automation["deployment"]["watch_files"]
     )
-    from client.transport.http_transport import load_remote
+    from client.config.remote import load_remote
 
     remote_config = (
         {"enabled": False} if args.third_party_only else load_remote(args.remote_config)

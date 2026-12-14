@@ -13,15 +13,15 @@ def initialize(
 ):
     import secrets
 
+    from client.config.remote import load_remote, state_url, validate_remote
     from client.project import DEFAULTS
     from client.storage.file_lock import lock_exclusive
-    from client.transport.http_transport import (
+    from client.transport.api import RemoteClient
+    from client.transport.remote_errors import (
+        RegistrationConflict,
+        RemoteError,
         VersionError,
-        load_remote,
-        request,
-        validate_remote,
     )
-    from client.transport.remote_errors import RemoteError, RevisionChanged
 
     path = Path(path).expanduser().absolute()
     remote = Path(remote_path).expanduser().absolute()
@@ -47,8 +47,7 @@ def initialize(
     url = (server_url or default).rstrip("/")
     if not url:
         raise ValueError("请提供 --server-url")
-    if not url.endswith("/rime/v1/state"):
-        url += "/rime/v1/state"
+    url = state_url(url)
     config.update(url=url, enabled=True)
     validate_remote(config)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -67,7 +66,9 @@ def initialize(
                     or old["target"] != str(target)
                 ):
                     raise ValueError("已有设备绑定不同，请核对身份")
-                result = request(dict(config, token=old["token"]), "GET")
+                result = RemoteClient(dict(config, token=old["token"])).get_state()
+                if result["device"] != device:
+                    raise ValueError("服务端设备不匹配")
                 value = old
             else:
                 candidate = (
@@ -81,35 +82,18 @@ def initialize(
                     else getpass.getpass("统一注册令牌: ")
                 )
                 atomic_write(
-                    pending, json.dumps(dict(binding=binding, token=candidate)).encode()
+                    pending,
+                    json.dumps({"binding": binding, "token": candidate}).encode(),
                 )
-                result = request(
-                    dict(
-                        config,
-                        url=url.removesuffix("/state") + "/devices/register",
-                        token=secret,
-                    ),
-                    "POST",
-                    dict(device=device, token=candidate),
-                )
-                if not isinstance(result, dict) or result.get("status") != "registered":
-                    raise ValueError("注册凭据无效")
-                value = dict(
-                    version=1,
-                    installation_id=device,
-                    token=candidate,
-                    target=str(target),
-                )
-            if (
-                not isinstance(result, dict)
-                or result.get("device") != device
-                or not result.get("user")
-            ):
-                raise ValueError("服务端设备不匹配")
-        except VersionError as exc:
+                RemoteClient(dict(config, token=secret)).register(device, candidate)
+                value = {
+                    "version": 1,
+                    "installation_id": device,
+                    "token": candidate,
+                    "target": str(target),
+                }
+        except (VersionError, RegistrationConflict) as exc:
             raise ValueError(str(exc)) from exc
-        except RevisionChanged as exc:
-            raise ValueError("设备 ID 已占用或超出注册限制") from exc
         except RemoteError as exc:
             raise ValueError("注册或验证失败，请核对地址和凭据并重试") from exc
         if not old:

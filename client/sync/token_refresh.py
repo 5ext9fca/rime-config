@@ -10,9 +10,10 @@ from client.config.identity import load_identity
 from client.storage.config_paths import safe_path
 from client.storage.file_lock import lock_exclusive
 from client.storage.filesystem import atomic_write
+from client.transport.api import RemoteClient
 
 
-def refresh(config, identity_path, state, transport, now=None):
+def refresh(config, identity_path, state, transport=None, now=None):
     interval = config["token_refresh_seconds"]
     if not interval:
         return
@@ -48,14 +49,9 @@ def refresh(config, identity_path, state, transport, now=None):
                 != pending["old_hash"]
             ):
                 raise ValueError("Device token changed while rotation was pending")
-            request = dict(
-                config,
-                token=identity["token"],
-                url=config["url"].removesuffix("/state") + "/token/refresh",
-            )
-            result = transport(request, "POST", {"token": pending["token"]})
-            if result != {"status": "rotated"}:
-                raise ValueError("Invalid rotation receipt")
+            RemoteClient(
+                dict(config, token=identity["token"]), transport
+            ).refresh_token(pending["token"])
             # Do not overwrite a concurrently reinitialized identity.
             if load_identity(identity_path) != identity:
                 raise ValueError("Device identity changed during rotation")

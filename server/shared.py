@@ -1,4 +1,5 @@
 from client.config.identity import valid_token
+from client.core import protocol
 from client.core.dictionary_format import component, validate_snapshot
 from client.core.scope import PHRASE, load_scope, phrase_files
 from client.maintenance import logs
@@ -19,6 +20,7 @@ __all__ = [
     "lock_exclusive",
     "logs",
     "phrase_files",
+    "protocol",
     "safe_path",
     "valid_token",
     "validate_snapshot",

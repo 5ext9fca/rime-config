@@ -65,6 +65,11 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(identity.load_identity(self.path), value)
         if __import__("os").name != "nt":
             self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        self.request.return_value = dict(
+            device="test-device", user="test", revision=0, configuration={}, dictionaries={},
+            scope={"version": 1, "configuration": {"enabled": True, "files": ["custom_phrase.txt"]},
+                   "dictionaries": {"enabled": False, "names": []}},
+        )
         with (
             patch.object(sys, "stdin", io.StringIO()),
             contextlib.redirect_stdout(io.StringIO()),
