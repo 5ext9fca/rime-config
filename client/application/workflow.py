@@ -3,14 +3,13 @@ import contextlib
 import json
 import subprocess
 import sys
-from client.core.configuration import apply, observe_configuration
+from client.core.scope import PHRASE
 from client.storage.filesystem import atomic_write
 from client.storage.config_paths import safe_path
 from client.config.paths import existing_target
 from client.config.identity import load_identity
 
 def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,resolution):
-    source=args.config_dir/'config'
     existing_target(target)
     from client.core.scope import load_scope
     project_scope = load_scope(args.sync_config)
@@ -55,6 +54,9 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
         else:
             project_scope = native.prepare(args.dry_run)
         dictionary_scope = project_scope['dictionaries']
+    if remote_active and not args.dry_run:
+        from client.application.migration import require_direct
+        require_direct(args.config_dir, state)
     if remote_active and not device_id:
         raise ValueError('服务端同步需要安装 ID，请先运行 rime-sync init')
     if remote_active and args.dictionary_store:
@@ -119,24 +121,21 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
 
     if args.plan_json:
         if full:
-            plan["steps"][3]["details"] = {
+            plan["steps"][2]["details"] = {
                 "mode": "full",
                 "resources": resources.names(third_party_config),
                 "recovery": (third_state / "transaction.json").exists(),
                 "review": (third_state / "review.json").exists(),
             }
-        if plan["steps"][1]["action"] != "skip":
-            _, _, file_plan = observe_configuration(
-                source, target, state, scope, remote_active or not scope
-            )
-            plan["steps"][1]["details"] = {
-                "source": str(source),
-                "target": str(target),
-                "local_preview": file_plan,
-                "rebuild_after_remote": remote_active,
+        if config_scope["enabled"] and scope and not args.third_party_only:
+            from client.core.plans import digest
+            phrase = safe_path(target, PHRASE)
+            plan["steps"][0]["details"]["phrase"] = {
+                "path": str(phrase),
+                "sha256": digest(phrase.read_bytes() if phrase.exists() else None),
             }
         if native and dictionary_scope["enabled"]:
-            owner = 0 if remote_active else 2
+            owner = 0 if remote_active else 1
             plan["steps"][owner]["details"]["native_preview"] = native.preview(
                 dictionary_scope["names"]
             )
@@ -185,7 +184,7 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
                 from client.providers.token_refresh import refresh as refresh_token
                 from client.transport.http_transport import request
                 refresh_token(remote_config,device_config_path,state / 'token',request)
-            outcome = synchronize(remote_config, project_scope, source,
+            outcome = synchronize(remote_config, project_scope, target,
                                   args.rime_sync_dir or target / 'sync', device_id,
                                   state / 'remote', command=command,
                                   dry_run=args.dry_run, force=force_remote, resolve=resolution, native=native)
@@ -194,11 +193,6 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
         except RemoteError as exc:
             print(str(exc), file=sys.stderr)
             return {'status': 'failed', 'reason': 'remote-error'}
-
-    def run_phrase():
-        if scope:
-            apply(source, target, state, args.dry_run, includes=scope, allow_empty=remote_active)
-        return {'status': 'success', 'reason': 'phrase-checked'}
 
     def run_dictionaries():
         from client.application.dictionaries import exchange
@@ -296,7 +290,7 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
         atomic_write(safe_path(state, 'workflow-plan.json'), dumps(plan).encode())
     def publish(report):
         atomic_write(safe_path(state, 'workflow-result.json'), json.dumps(report, ensure_ascii=False, indent=2).encode())
-    handlers = {'remote-sync': run_remote, 'phrase-apply': run_phrase,
+    handlers = {'remote-sync': run_remote,
                                     'dictionary-exchange': run_dictionaries, 'third-party-refresh': run_third_party,
                                     'frontend-deploy':run_deployment,'log-cleanup':run_log_cleanup,
                                     'backup-cleanup':run_backup_cleanup}

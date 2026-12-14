@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import client.config.identity as identity
 import client.application.cloud_sync as remote
 import client.transport.http_transport as http_transport
-import client.core.configuration as sync
 import client.cli as cli
 import client.application.runtime as runtime
 
@@ -128,12 +127,10 @@ class IdentityTests(unittest.TestCase):
             patch.object(sys, "argv", argv),
             patch.object(sys, "stdin", io.StringIO(self.token + "\n")),
             patch.object(remote, "synchronize") as synchronize,
-            patch("client.application.workflow.apply") as apply,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(cli.main(), 0)
             synchronize.assert_not_called()
-            apply.assert_not_called()
         self.assertNotEqual(identity.load_identity(self.path)["token"], self.token)
 
     def test_cli_uses_saved_identity_token_and_target(self):
@@ -160,7 +157,6 @@ class IdentityTests(unittest.TestCase):
         with (
             patch.object(sys, "argv", argv),
             patch.object(remote, "synchronize", return_value="planned") as synchronize,
-            patch("client.application.workflow.apply") as apply,
             patch("client.providers.third_party.refresh"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
@@ -171,7 +167,7 @@ class IdentityTests(unittest.TestCase):
             )
             self.assertEqual(args[4], "test-device")
             self.assertEqual(args[3], self.target / "sync")
-            self.assertEqual(apply.call_args.args[1], self.target)
+            self.assertEqual(args[2], self.target)
 
     def test_file_token_takes_precedence_over_legacy_environment(self):
         self.request.side_effect = original_request

@@ -2,7 +2,7 @@
 
 在 Windows、macOS 和 Linux 上同步自定义短语与自动学习词典，自动升级完整雾凇方案和万象模型，并在资源变化后按空闲策略部署。
 
-**个人配置由 chezmoi 分发。** 个人短语编辑 `~/.config/rime-sync/config/custom_phrase.txt`。同步服务不会运行 chezmoi，也不再写入个人补丁、个人 Lua 或 Linux 桌面偏好。
+**个人配置由 chezmoi 分发。** 直接编辑实际 Rime 用户目录下的 `custom_phrase.txt`，例如 macOS 的 `~/Library/Rime/custom_phrase.txt`。该文件是唯一的本地短语源。同步服务不会运行 chezmoi，也不再写入个人补丁、个人 Lua 或 Linux 桌面偏好。
 
 开发架构、协议、实现约束与验证要求见 [PROJECT.md](PROJECT.md)；VPS 安装、备份与恢复见 [服务端部署指南](server/README.md)。
 
@@ -45,6 +45,21 @@ rime-sync run
 
 init 仅在使用云同步时需要。离线管理可先创建个人短语源，或使用 `rime-sync resources update` 独立安装资源。run 按周期运行一轮，sync 立即发起云同步并保留其余周期策略。watch 持续运行，可用 --sync-on-start 强制首轮同步。run、sync、watch 可用 --refresh-resources 强制首轮检查上游。watch、plan 和 service install 可用 --resources-only 限制为资源维护。
 
+### 从 1.0 升级到直接同步
+
+先记录原服务参数，停止后台服务和手动 watch，再升级工具。首次同步以实际目录为准。即使旧副本仍有内容，实际文件缺失也可能向云端传播删除，请先核对实际文件。
+
+```bash
+rime-sync service uninstall
+uv tool install --force .
+rime-sync migrate --dry-run
+rime-sync migrate
+rime-sync plan --json
+rime-sync service install --native-sync-builtin
+```
+
+示例在源码根目录执行，最后一步按平台恢复原参数。使用自定义配置、状态或同步目录时迁移也需传入对应参数。迁移全程离线，将实际短语、旧短语及原绑定备份到私有状态目录的 `direct-migration/`，完成后移除旧短语副本和旧应用清单。不会用副本覆盖实际目录。中断后使用相同参数重试。新设备无需迁移。
+
 ### 从旧工作副本迁移
 
 在切换源码前备份旧程序和服务定义。使用实际旧连接文件，若旧服务使用 remote.local.json 就选择该文件。先预览，再停止旧服务和手动 watch 进程，执行正式迁移。Windows 请替换绝对路径。
@@ -58,7 +73,7 @@ rime-sync service install --native-sync-builtin
 rime-sync service status
 ```
 
-示例适用于 macOS 和 Ubuntu Fcitx5。Windows 按下文使用 --weasel-deployer。自定义状态、设备和原生同步目录需沿用原参数。迁移保留旧副本、设备身份与同步状态，更新短语源绑定。旧端请勿再运行。遇到绑定冲突先核对路径和备份，不要重新注册或清空基线。
+示例适用于 macOS 和 Ubuntu Fcitx5。Windows 按下文使用 --weasel-deployer。自定义状态、设备和原生同步目录需沿用原参数。迁移保留设备身份与同步状态，直接绑定实际目录。旧短语备份后移除，其他旧文件保留。旧端请勿再运行。遇到绑定冲突先核对路径和备份，不要重新注册或清空基线。
 
 ### 配置与升级
 
@@ -78,7 +93,7 @@ rime-sync service status
 
 Linux 检查 `.config/fcitx5/rime`、`.local/share/fcitx5/rime`、`.config/ibus/rime` 和 `.config/fcitx/rime`。有多个 `installation.yaml` 时默认跳过，在 chezmoi 配置的 `[data]` 下设置 `rimeTarget = ".config/fcitx5/rime"` 等相对路径。重定向的 APPDATA 或 XDG 根目录需在 dotfiles 中显式适配目标和选择规则。`--target` 只影响本服务。
 
-升级前停止旧服务，私有备份项目配置、实际个人文件和同步状态。核对未完成提交及冲突，将修改迁到 dotfiles。保留短语源、词典及同步基线。迁移不会清除 Git 历史中的旧示例。先升级各客户端，再切换服务端。
+升级前停止旧服务，私有备份项目配置、实际个人文件和同步状态。核对未完成提交及冲突，将修改迁到 dotfiles。保留短语源、词典及同步基线。迁移不会清除 Git 历史中的旧示例。本次迁移沿用原服务端协议。
 
 ### 选择或迁移输入法目录
 
@@ -133,7 +148,7 @@ rime-sync deploy --dry-run
 rime-sync deploy
 ```
 
-该命令仅应用启用的本地短语并立即部署已有资源，可能短暂打断输入。它跳过本次部署的空闲和退避，不联网，不下载词典，也不调用 chezmoi。
+该命令直接部署当前实际目录，不复制或覆盖短语，可能短暂打断输入。它跳过本次部署的空闲和退避，不联网，不下载词典，也不调用 chezmoi。
 
 ## 3. 启用多设备云同步
 
@@ -186,7 +201,7 @@ macOS 首次空闲维护可能重启鼠须管，以启用及时输出的完成�
 
 ### 处理短语冲突
 
-短语双方有不同修改时，检查私有状态目录的 `remote/conflicts.json`，将需要的内容合并到 `config/custom_phrase.txt` 后执行以下命令。
+短语双方有不同修改时，检查私有状态目录的 `remote/conflicts.json`，将需要的内容合并到 实际 Rime 目录的 `custom_phrase.txt` 后执行以下命令。
 
 ```bash
 rime-sync sync --resolve local
@@ -270,7 +285,7 @@ tail -f ~/Library/Logs/rime-config/stdout.log ~/Library/Logs/rime-config/stderr.
 
 已完成的受管理备份默认每天清理一次，保留 30 天且每类至少最近 7 份，由 `automation.json` 的 `backups` 控制。失败、中断或无法确认完成的备份保留；同步基线、冲突、待上传数据及私有身份不会被清理。旧自定义策略没有 `backups` 字段时默认关闭备份清理。
 
-手工恢复前先停止后台同步，并分别将补丁写回 chezmoi、短语写回 `config/custom_phrase.txt`。不要直接覆盖正在使用的词典数据库。服务端备份与人工恢复流程见 [服务端指南](server/README.md#维护与备份)，当前不提供异机备份或恢复向导。
+手工恢复前先停止后台同步，并分别将补丁写回 chezmoi、短语写回 实际 Rime 目录的 `custom_phrase.txt`。不要直接覆盖正在使用的词典数据库。服务端备份与人工恢复流程见 [服务端指南](server/README.md#维护与备份)，当前不提供异机备份或恢复向导。
 
 ## 7. 常见问题
 

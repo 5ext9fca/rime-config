@@ -144,7 +144,10 @@ class ToolTests(unittest.TestCase):
         self.assertFalse(new.exists())
         self.assertEqual(main(cmd), 0)
         self.assertEqual(main(cmd), 0)
-        self.assertEqual((new / "config/custom_phrase.txt").read_bytes(), b"phrase")
+        self.assertFalse((new / "config").exists())
+        self.assertEqual(
+            (self.root / "state/direct-migration/previous.txt").read_bytes(), b"phrase"
+        )
         self.assertEqual(
             (new / "remote.json").read_bytes(),
             (self.root / "legacy/remote.local.json").read_bytes(),
@@ -153,14 +156,14 @@ class ToolTests(unittest.TestCase):
             data = json.loads(
                 (self.root / "state/remote" / (name + ".json")).read_bytes()
             )
-            self.assertEqual(data["binding"][2], str(new / "config"))
+            self.assertEqual(data["binding"][2], str(self.root / "target"))
             self.assertEqual(data["revision"], 23)
 
     @patch("client.application.migration.stopped")
     def test_rollback(self, stop):
         cmd = self.migration()
         with patch(
-            "client.core.configuration.observe_configuration",
+            "client.application.migration.verify_phrase",
             side_effect=ValueError("fault"),
         ):
             self.assertEqual(main(cmd), 1)
@@ -170,3 +173,27 @@ class ToolTests(unittest.TestCase):
             str(self.root / "legacy/config"),
         )
         self.assertEqual(main(cmd), 0)
+
+    @patch("client.application.migration.stopped")
+    def test_installed_migration_retries_cleanup_without_replacing_live_file(
+        self, stop
+    ):
+        cmd = self.migration()
+        profile = self.root / "legacy"
+        target = self.root / "target/custom_phrase.txt"
+        target.write_bytes(b"actual")
+        other = profile / "config/unrelated"
+        other.write_bytes(b"other")
+        args = ["migrate", "--config-dir", str(profile), *cmd[5:]]
+        self.assertEqual(main(args + ["--dry-run"]), 0)
+        self.assertFalse((self.root / "state/direct-migration").exists())
+        with patch("client.application.migration.finish", side_effect=OSError("fault")):
+            self.assertEqual(main(args), 1)
+        self.assertEqual(main(args), 0)
+        self.assertEqual(target.read_bytes(), b"actual")
+        self.assertEqual(other.read_bytes(), b"other")
+        self.assertFalse((profile / "config/custom_phrase.txt").exists())
+        self.assertFalse((self.root / "state/manifest.json").exists())
+        self.assertEqual(
+            (self.root / "state/direct-migration/actual.txt").read_bytes(), b"actual"
+        )

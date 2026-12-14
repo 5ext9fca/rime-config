@@ -14,24 +14,9 @@ server/.env
 # Local endpoint settings; copy remote.json.example on first setup.
 /remote.json
 
-# Only custom_phrase.txt is synchronized. Keep legacy local files private.
-/config/default.custom.yaml
-/config/weasel.custom.yaml
-/config/squirrel.custom.yaml
-/config/rime_ice.custom.yaml
-/config/custom_phrase.txt
-/config/luna_quanpin.custom.yaml
-/config/lua/hx_preferences.lua
-/config/fcitx5/theme.json
-/config/melt_eng.schema.yaml
-/config/radical_pinyin.schema.yaml
-/config/melt_eng.custom.yaml
-/config/radical_pinyin.custom.yaml
-/config/hx_english_algebra.yaml
-/config/grammar.yaml
-/config/fcitx5/input.json
-/config/fcitx5.yaml
-/config/fcitx5.custom.yaml
+# Retired working-copy data
+/config/
+/config.example/
 
 .venv/
 dist/

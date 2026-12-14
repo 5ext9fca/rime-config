@@ -7,7 +7,6 @@ from pathlib import Path
 import os
 import sys
 import subprocess
-import plistlib
 
 from client.config.identity import load_identity, installation_id
 from client.config.paths import load_paths, resolve_target, platform_key
@@ -30,12 +29,10 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=False, indent=2).encode()
 
 
-def stopped(old):
+def stopped():
     if sys.platform == "darwin":
         plist = Path.home() / "Library/LaunchAgents/local.rime-config.plist"
-        if plist.exists() and str(old / "rime.py") in plistlib.loads(
-            plist.read_bytes()
-        ).get("ProgramArguments", []):
+        if plist.exists():
             if (
                 subprocess.run(
                     ["launchctl", "print", f"gui/{os.getuid()}/local.rime-config"],
@@ -65,8 +62,51 @@ def stopped(old):
             raise ValueError("请先停止旧服务")
 
 
+def require_direct(profile, state):
+    if any(
+        p.exists()
+        for p in (
+            profile / "config/custom_phrase.txt",
+            state / "manifest.json",
+            state / "direct-migration/pending.json",
+            state / "cli-migration/pending.json",
+        )
+    ):
+        raise ValueError("请先停止旧服务并执行 rime-sync migrate")
+
+
+def archive(path, data):
+    if path.exists():
+        if path.read_bytes() != data:
+            raise ValueError("迁移备份与源状态不符")
+    else:
+        atomic_write(path, data)
+
+
+def verify_phrase(path, expected):
+    if (path.read_bytes() if path.exists() else None) != expected:
+        raise ValueError("迁移期间短语已改变，保留文件并停止")
+
+
+def finish(old, state, backup):
+    for path, name in [
+        (safe_path(old, "config/custom_phrase.txt"), "previous.txt"),
+        (safe_path(state, "manifest.json"), "manifest.json"),
+    ]:
+        if path.exists():
+            verify_phrase(path, safe_path(backup, name).read_bytes())
+            path.unlink()
+    directory = old / "config"
+    if directory.exists():
+        if any(directory.iterdir()):
+            print("保留旧目录中的其他文件：", directory)
+        else:
+            directory.rmdir()
+    safe_path(backup, "pending.json").unlink(missing_ok=True)
+
+
 def migrate(args):
-    old = absolute(args.legacy)
+    old = absolute(args.legacy or args.config_dir)
     new = args.config_dir
     safe_path(old)
     if not old.is_dir():
@@ -80,6 +120,10 @@ def migrate(args):
     target, _ = resolve_target(
         load_paths(paths), memory, args.target, identity["target"]
     )
+    from client.storage.filesystem import is_link
+
+    if is_link(target / "installation.yaml"):
+        raise ValueError("安装身份文件不能是符号链接")
     if (
         str(target) != identity["target"]
         or installation_id(target) != identity["installation_id"]
@@ -91,7 +135,8 @@ def migrate(args):
     for root in (state, new, target):
         safe_path(root)
     for a, b in (
-        (old, new),
+        *([(old, new)] if old != new else []),
+        (old, target),
         (new, state),
         (new, target),
         (state, target),
@@ -100,19 +145,21 @@ def migrate(args):
     ):
         if a == b or a in b.parents or b in a.parents:
             raise ValueError("迁移目录存在重叠")
-    backup = state / "cli-migration"
+    if (state / "cli-migration/pending.json").exists():
+        raise ValueError("请先用原版本完成上次迁移")
+    backup = state / "direct-migration"
     done = safe_path(backup, "completed.json")
     binding = [str(old), str(new), str(target), identity["installation_id"]]
-    if done.exists():
+    if done.exists() and not (backup / "pending.json").exists():
         if (
             json.loads(done.read_bytes()) != binding
-            or not (new / "device.local.json").exists()
+            or not (device if old == new else new / "device.local.json").exists()
         ):
             raise ValueError("已有不同迁移记录或目标缺失")
         print("此设备已完成迁移。")
         return 0
     if not args.dry_run:
-        stopped(old)
+        stopped()
     with ExitStack() as stack:
         if not args.dry_run:
             for name in (
@@ -128,6 +175,12 @@ def migrate(args):
                 path = safe_path(state, name)
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 lock_exclusive(stack.enter_context(path.open("a")))
+        if done.exists():
+            if json.loads(done.read_bytes()) != binding:
+                raise ValueError("迁移绑定不一致")
+            if not args.dry_run:
+                finish(old, state, backup)
+            return 0
         if (state / "third-party/transaction.json").exists() or device.with_name(
             device.name + ".pending.local.json"
         ).exists():
@@ -142,11 +195,19 @@ def migrate(args):
                 "device.local.json": device,
             }
         )
-        phrase = "config/custom_phrase.txt"
-        if safe_path(old, phrase).exists():
-            sources[phrase] = old / phrase
-        elif safe_path(new, phrase).exists():
-            raise ValueError("目标已有其他短语源")
+        previous_file = safe_path(old, "config/custom_phrase.txt")
+        actual_file = safe_path(target, "custom_phrase.txt")
+        previous_data = previous_file.read_bytes() if previous_file.exists() else None
+        actual_data = actual_file.read_bytes() if actual_file.exists() else None
+        if old != new and safe_path(new, "config/custom_phrase.txt").exists():
+            raise ValueError("目标配置已有短语副本")
+        print(
+            "以实际 Rime 短语为准：",
+            actual_file,
+            "存在" if actual_data is not None else "缺失",
+        )
+        if actual_data != previous_data:
+            print("旧副本与实际短语不同，将备份旧副本")
         for p in sources.values():
             safe_path(p.parent, p.name)
         remote = load_remote(sources["remote.json"])
@@ -158,13 +219,16 @@ def migrate(args):
         )
         load_schedule(sources["native-sync.json"])
         data = {n: p.read_bytes() for n, p in sources.items()}
+        if old == new:
+            data = {}
         mem = (
             json.loads(memory.read_bytes())
             if safe_path(memory.parent, memory.name).exists()
             else dict(version=1, targets={})
         )
         mem["targets"][platform_key()] = str(target)
-        data["paths.local.json"] = encoded(mem)
+        if old != new:
+            data["paths.local.json"] = encoded(mem)
         writes = {}
         for name, value in data.items():
             dest = safe_path(new, name)
@@ -177,6 +241,10 @@ def migrate(args):
         pending = json.loads(journal.read_bytes()) if journal.exists() else None
         expected = dict(
             binding=binding,
+            phrases=[
+                hashlib.sha256(x).hexdigest() if x is not None else None
+                for x in (previous_data, actual_data)
+            ],
             files={n: hashlib.sha256(v).hexdigest() for n, v in data.items()},
         )
         if pending and expected != pending:
@@ -191,7 +259,7 @@ def migrate(args):
                 if value["target"] != str(target):
                     raise ValueError("应用目标不一致")
                 previous = value["source"]
-                value["source"] = str(new / "config")
+
             else:
                 b = value["binding"]
                 if len(b) != 4 or [b[0], b[1], b[3]] != [
@@ -201,22 +269,25 @@ def migrate(args):
                 ]:
                     raise ValueError("远端绑定不一致")
                 previous = b[2]
-                b[2] = str(new / "config")
-            if previous == str(new / "config") and pending:
+                b[2] = str(target)
+            if previous == str(target) and pending:
                 continue
             if previous != str(old / "config"):
                 raise ValueError("短语源绑定不一致")
             original[path] = raw
-            writes[path] = encoded(value)
-        print(f"迁移 {old} → {new}，配置 {len(data)} 项，更新绑定 {len(original)} 项。")
+            if name != "manifest.json":
+                writes[path] = encoded(value)
+        print(
+            f"直接同步 {target}，导入配置 {len(data)} 项，处理旧状态 {len(original)} 项。"
+        )
         if args.dry_run:
             return 0
         for path, raw in original.items():
             dst = safe_path(backup, path.relative_to(state).as_posix())
-            if not dst.exists():
-                atomic_write(dst, raw)
-            elif dst.read_bytes() != raw:
-                raise ValueError("迁移备份与源状态不符")
+            archive(dst, raw)
+        for name, raw in [("previous.txt", previous_data), ("actual.txt", actual_data)]:
+            if raw is not None:
+                archive(safe_path(backup, name), raw)
         atomic_write(journal, encoded(expected))
         applied = []
         try:
@@ -228,11 +299,8 @@ def migrate(args):
                     raise ValueError("目标发生变化")
                 atomic_write(dest, raw)
                 applied.append(dest)
-            from client.core.configuration import observe_configuration
-
-            observe_configuration(
-                new / "config", target, state, scope["configuration"]["files"], True
-            )
+            verify_phrase(actual_file, actual_data)
+            verify_phrase(previous_file, previous_data)
             atomic_write(done, encoded(binding))
         except BaseException:
             for dest in reversed(applied):
@@ -243,6 +311,6 @@ def migrate(args):
                 else:
                     dest.unlink()
             raise
-        journal.unlink()
-        print("迁移完成，旧文件已保留。")
+        finish(old, state, backup)
+        print("迁移完成，备份位于", backup)
         return 0

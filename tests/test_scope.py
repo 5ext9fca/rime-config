@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import client.core.scope as scope
-import client.core.configuration as sync
 import client.cli as cli
 import client.application.runtime as runtime
 
@@ -74,7 +73,7 @@ class ScopeTests(unittest.TestCase):
                 self.save()
             else:
                 raise KeyboardInterrupt
-        with patch.object(sys, 'argv', argv), patch('client.application.workflow.apply') as apply, \
+        with patch.object(sys, 'argv', argv), \
              patch('client.maintenance.deployment.deploy', return_value='unchanged') as deploy, \
              patch('client.application.dictionaries.exchange') as exchange, patch.object(runtime.time, 'sleep', side_effect=sleep), \
              contextlib.redirect_stdout(io.StringIO()):
@@ -82,7 +81,6 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(deploy.call_count, 2)
             self.assertIn('default.custom.yaml', deploy.call_args.args[1])
             self.assertNotIn('custom_phrase.txt', deploy.call_args.args[1])
-            apply.assert_called_once()
-            self.assertEqual(apply.call_args.kwargs['includes'], ['custom_phrase.txt'])
+            self.assertIn('custom_phrase.txt', deploy.call_args_list[0].args[1])
             exchange.assert_called_once()
             self.assertEqual(exchange.call_args.kwargs['names'], ['rime_ice'])

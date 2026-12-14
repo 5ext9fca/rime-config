@@ -143,11 +143,11 @@ class AutomationTests(unittest.TestCase):
         except OSError:pass
         self.assertEqual(logs.clean(self.root,policy),1);self.assertTrue(keep.exists());self.assertTrue(log.path.exists())
 
-    def test_workflow_v6_rejects_missing_stage_and_orders_deploy(self):
+    def test_workflow_v7_rejects_missing_stage_and_orders_deploy(self):
         auto={'linux_theme':True,'deployment':{'enabled':True},'logs':{'enabled':True}}
         plan=plans.workflow('linux',remote=True,configuration=True,dictionaries=True,store=False,third_party=True,automation=auto)
-        self.assertEqual(plan['version'],6)
-        handlers={k:Mock(return_value={'status':'success','reason':'ok'}) for k in plans.STAGES_V6}
+        self.assertEqual(plan['version'],7)
+        handlers={k:Mock(return_value={'status':'success','reason':'ok'}) for k in plans.STAGES_V7}
         handlers['remote-sync'].return_value={'status':'failed','reason':'offline'}
         result=plans.execute_workflow(plan,handlers)
         handlers['frontend-deploy'].assert_called_once();handlers['log-cleanup'].assert_called_once()
@@ -158,7 +158,7 @@ class ExpansionClientTests(ServerFixture):
     def test_client_expands_before_native_and_repulls(self):
         self.settings.update(auto_expand_dictionaries=True,max_dictionaries=128)
         self.settings_path.write_text(json.dumps(self.settings));self.app=create_app(self.settings_path)
-        source=self.root/'config';source.mkdir();(source/'a.custom.yaml').write_text('a')
+        source=self.root/'rime';source.mkdir();(source/'installation.yaml').write_text('installation_id: a');(source/'a.custom.yaml').write_text('a')
         config={'enabled':True,'url':'https://example.test/rime/v1/state','interval_seconds':60,'retry_seconds':10,'timeout_seconds':5,'auto_expand_dictionaries':True}
         scope=copy.deepcopy(self.scope);scope['dictionaries']['names'].append('new_dictionary')
         routes=[]

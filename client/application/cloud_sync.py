@@ -51,27 +51,49 @@ def confirm_snapshot(name, data, current, base, pending, revision):
     return {'sha256': digest, 'revision': revision}
 
 
-def synchronize(config, scope, source, sync_dir, device, state, command=None,
+def synchronize(config, scope, target, sync_dir, device, state, command=None,
                 dry_run=False, transport=request, now=None, force=False, resolve=None, native=None):
     if not config['enabled']:
         return 'disabled'
     component(device)
-    source, sync_dir, state = [Path(os.path.abspath(Path(p).expanduser())) for p in (source, sync_dir, state)]
-    for a, b in ((source, state), (source, sync_dir), (state, sync_dir)):
+    target, sync_dir, state = [Path(os.path.abspath(Path(p).expanduser())) for p in (target, sync_dir, state)]
+    if sync_dir == target or sync_dir in target.parents or target / PHRASE in (sync_dir, *sync_dir.parents):
+        raise ValueError("原生快照目录与 Rime 目录或短语冲突")
+    for a, b in ((target, state), (state, sync_dir)):
         if a == b or a in b.parents or b in a.parents:
             raise ValueError('远端同步源、状态与 Rime 同步目录不能重叠')
-    safe_path(source)
+    safe_path(target)
     checked(sync_dir, directory=True)
     safe_path(state)
     files = phrase_files(scope)
     names = scope['dictionaries']['names'] if scope['dictionaries']['enabled'] else []
     if not files and not names:
         return 'disabled'
+
+    def read_phrase():
+        from client.config.identity import installation_id
+        safe_path(target)
+        marker = target / "installation.yaml"
+        from client.storage.filesystem import is_link
+        if is_link(marker) or not marker.is_file() or installation_id(target) != device:
+            raise RemoteError("实际 Rime 目录的安装身份不一致，暂停同步")
+        path = safe_path(target, PHRASE)
+        try:
+            return encode(path.read_bytes())
+        except FileNotFoundError:
+            if installation_id(target) != device:
+                raise RemoteError("实际 Rime 目录已失效")
+            return None
+
+    def recheck():
+        if files and read_phrase() != local[PHRASE]:
+            raise RemoteError("同步期间实际短语已变化，保留本地修改并在下一轮重新合并")
+
     if dry_run:
         print(f'远端同步计划: {len(files)} 个配置文件，{len(names)} 个词典；不联网或执行原生命令。', flush=True)
         return 'planned'
     now = time.time() if now is None else now
-    key = hashlib.sha256(json.dumps([config, scope, device, str(source), str(sync_dir)], sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([config, scope, device, str(target), str(sync_dir)], sort_keys=True).encode()).hexdigest()
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     with safe_path(state, 'lock').open('a') as lock:
         lock_exclusive(lock)
@@ -85,12 +107,14 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
         pending = json.loads(pending_path.read_text(encoding='utf-8')) if pending_path.exists() else {}
         if set(pending.get('configuration', {})) - {PHRASE}:
             raise RemoteError('旧个人配置仍有未确认提交，请先核对并归档，已保留同步状态')
-        binding = [config['url'], device, str(source), str(sync_dir)]
+        binding = [config['url'], device, str(target), str(sync_dir)]
         if pending and pending.get('binding') != binding:
             raise RemoteError('未完成提交属于其他服务或设备，请使用独立状态目录')
         if baseline and baseline.get('binding') != binding:
             raise RemoteError('远端同步状态属于其他服务、设备或目录，请使用独立状态目录')
         try:
+            if files:
+                read_phrase()
             remote = transport(config, 'GET')
             if remote['device'] != device:
                 raise RemoteError('服务端令牌绑定的 device 与 --device-id 不一致')
@@ -117,8 +141,7 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
             local, merged, updates, conflicts = {}, {}, {}, {}
             base = {k: v for k, v in baseline.get('configuration', {}).items() if k == PHRASE}
             for name in files:
-                path = safe_path(source, name)
-                local[name] = encode(path.read_bytes()) if path.exists() else None
+                local[name] = read_phrase()
                 server_value = remote['configuration'].get(name)
                 if server_value is not None:
                     decode(server_value)
@@ -187,6 +210,7 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
                 dictionary_updates = {name: value for name, value in dictionary_updates.items() if remote_own.get(name) != value}
                 payload = {'base_revision': remote['revision'], 'configuration': updates, 'dictionaries': dictionary_updates}
                 if updates or dictionary_updates:
+                    recheck()
                     candidates.update(dictionary_updates)
                     journal['configuration'] = updates
                     atomic_write(pending_path, json.dumps(journal, indent=2).encode())
@@ -198,12 +222,7 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
                         raise RemoteError('服务端未确认本设备词典提交，保留待确认状态')
                 else:
                     acknowledged = remote
-            # Do not overwrite edits made while the HTTPS/native operations ran.
-            for name in files:
-                path = safe_path(source, name)
-                current = encode(path.read_bytes()) if path.exists() else None
-                if current != local[name]:
-                    raise RemoteError('同步过程中 config/ 已变化，保留本地修改并在下一轮重新合并')
+            recheck()
             session = state / 'backups' / uuid.uuid4().hex
             changes = [name for name in files if merged[name] != local[name]]
             for name in changes:
@@ -212,7 +231,8 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
             completed = []
             try:
                 for name in changes:
-                    path = safe_path(source, name)
+                    path = safe_path(target, name)
+                    recheck()
                     if merged[name] is None:
                         path.unlink(missing_ok=True)
                     else:
@@ -224,10 +244,13 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
                 new_own.update({Path(path).name.removesuffix('.userdb.txt'): encode(data) for path, data in outgoing.items()})
                 mode = 'native-all' if native and names else 'native-command' if command and names else 'snapshots-only'
                 application = native.application if native and names else {'mode': mode, 'names': names}
-                atomic_write(baseline_path, json.dumps({'binding': binding, 'user': remote['user'], 'revision': acknowledged['revision'], 'configuration': new_base, 'dictionaries': new_own, 'dictionary_application': application}, indent=2).encode())
+                atomic_write(baseline_path, json.dumps({'binding': binding, 'user': remote['user'], 'revision': acknowledged['revision'], 'phrase_sync': ('updated' if changes else 'uploaded' if updates else 'unchanged' if files else 'disabled'),
+                    'snapshot_transfer': 'success' if names else 'disabled', 'configuration': new_base, 'dictionaries': new_own, 'dictionary_application': application}, indent=2).encode())
             except BaseException:
                 for name in reversed(completed):
-                    path = safe_path(source, name)
+                    path = safe_path(target, name)
+                    if read_phrase() != merged[name]:
+                        continue
                     if local[name] is None:
                         path.unlink(missing_ok=True)
                     else:

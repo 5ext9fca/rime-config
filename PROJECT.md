@@ -20,9 +20,9 @@
 
 ## 安装、入口和目录迁移
 
-客户端通过 Hatchling 打包，uv tool 安装 rime-sync。开发使用 uv sync、uv run rime-sync、uv build。wheel 只收录 client（含 Windows PowerShell 脚本）和公开策略，源码发行包显式限定路径。用户配置根目录为 ~/.config/rime-sync，短语源为其下 config/custom_phrase.txt。状态根目录仍为 ~/.local/state/rime-config。包内模板只读，运行时不依赖源码目录。
+客户端通过 Hatchling 打包，uv tool 安装 rime-sync。开发使用 uv sync、uv run rime-sync、uv build。wheel 只收录 client（含 Windows PowerShell 脚本）和公开策略，源码发行包显式限定路径。用户配置根目录为 ~/.config/rime-sync，直接同步实际 Rime 目录的 custom_phrase.txt。状态根目录仍为 ~/.local/state/rime-config。包内模板只读，运行时不依赖源码目录。
 
-migrate --from 校验安装 ID、目标、远端、原生同步目录及旧源绑定。停旧服务后，持锁复制白名单文件，保留旧副本。state 下 cli-migration 目录备份 manifest.json、remote/baseline.json 和存在的 remote/pending.json。写入 pending.json 迁移记录后更新路径并离线复核，失败撤回本次写入，中断时用相同参数重试，完成后写 completed.json。回退前停止服务，若已发生新同步须核对新旧基线及待上传数据，禁止直接覆盖新进度。
+migrate 默认原地迁移用户配置，加 --from 时从旧工作副本导入工具配置。停止服务后校验安装 ID、实际目录、远端及快照路径，持锁将实际短语、旧副本、旧 manifest、基线和待确认提交备份到状态目录 direct-migration。迁移日志绑定源与目标及内容指纹。将基线和待确认提交 binding 的第三项改为实际目录，复核后标记完成，再移除旧短语和旧 manifest。失败撤回未提交写入，中断时以原参数重试，实际短语始终不改动。回退前停止服务，若已发生新同步须核对新旧基线及待上传数据，禁止直接覆盖新进度。
 
 运维统一使用 python -m server devices 和 python -m server backup。客户端、备份进程和 HTTP 服务分别启动。
 
@@ -32,7 +32,7 @@ migrate --from 校验安装 ID、目标、远端、原生同步目录及旧源�
 | --- | --- |
 | `rime-sync`、`client/cli.py` | 入口与参数解析；执行交给 application 层 |
 | `client/application/runtime.py`、`workflow.py` | 初始化、周期循环与工作流编排 |
-| `client/core/configuration.py`、`plans.py` | 短语应用、备份与版本化计划契约 |
+|  `client/core/plans.py` | 版本化计划契约 |
 | `client/config/paths.py` | 跨平台目录发现与私有路径记忆 |
 | `client/services/service.py` | 跨平台服务入口，systemd / launchd 用户服务管理 |
 | `client/platforms/windows/windows_service.py`、`client/platforms/windows/windows_service.ps1` | Windows 当前用户计划任务的注册、查询、卸载与恢复 |
@@ -49,9 +49,9 @@ migrate --from 校验安装 ID、目标、远端、原生同步目录及旧源�
 | `server/backups.py`、`backup_worker.py` | 完整备份套件、保留策略及独立调度 |
 | `tests/` | 临时目录、模拟上游及客户端/服务端集成测试 |
 
-普通配置由外部工具直接管理实际目录，服务仅读取部署观察列表里的文件指纹。短语由 HTTPS 与 `config/custom_phrase.txt` 三方比较，再单向应用。个人词典通过原生快照交换。
+普通配置由外部工具直接管理实际目录，服务仅读取部署观察列表里的文件指纹。实际目录的短语与基线、HTTPS 服务端三方比较并直接同步。个人词典通过原生快照交换。
 
-`config/` 中留存的第三方文件不代表它们全部受管理；个人范围以 `sync-manifest.json` 为准，第三方刷新范围以 `third-party.json` 为准。
+仓库不存放 Rime 资源。个人范围以 `sync-manifest.json` 为准，第三方刷新范围以 `third-party.json` 为准。
 
 ## 实际配置目录的发现与记忆
 
@@ -88,7 +88,7 @@ rime-sync target rediscover
 
 已记住的目录或身份配置目录失效时直接报错，不悄悄切换到其他输入法，也不自动创建原路径。持续模式每轮重新检查目标目录是否仍存在，但不会运行中切换目标；修改路径后重启服务。显式指定的目标也必须已存在，且所有路径拒绝符号链接。
 
-`--paths-config FILE` 选择另一份发现规则；`--paths-state FILE` 选择另一份私有记忆文件，默认是设备配置同目录的 `paths.local.json`。记忆按平台分别保存，不含令牌，不应放入 `config/` 或实际 Rime 目录。多份设备身份需要独立路径记忆时显式指定不同 `--paths-state`。
+`--paths-config FILE` 选择另一份发现规则；`--paths-state FILE` 选择另一份私有记忆文件，默认是设备配置同目录的 `paths.local.json`。记忆按平台分别保存，不含令牌，不应放入实际 Rime 目录。多份设备身份需要独立路径记忆时显式指定不同 `--paths-state`。
 
 ## 初始化本机配置
 
@@ -111,7 +111,7 @@ init 读取真实 installation_id，验证 HTTPS 地址，通过统一注册令�
 
 ## 文件、备份与失败处理
 
-短语应用始终只读写固定的短语路径，即使旧 manifest 记录了其他受管文件。操作前持锁并核对源和目标指纹，先备份再原子写入，失败回滚。未开启远端同步时，短语源缺失不会清空目标。
+持远端锁直接读写实际目录的 custom_phrase.txt，检查安装身份与路径，提交前及写入前复核内容。先备份再原子替换，遇到并发编辑保留修改。关闭远端同步时仅观察部署指纹。原生同步目录可位于实际目录下，状态、凭据和备份必须独立。
 
 ## 合并、删除与恢复
 
@@ -124,7 +124,7 @@ init 读取真实 installation_id，验证 HTTPS 地址，通过统一注册令�
 
 GET 返回的本设备快照必须与本地、成功基线、待提交快照或先前确认的中间版本一致。原生导出前，将基线之外已核对的快照按词典名记录到私有 `remote/pending.json` 的 `confirmed_dictionaries`，保存原始字节的 SHA-256 和服务端版本。旧文件缺少此字段时按空集合处理。连续 PATCH 失败或 CAS 冲突时保留这些依据，仅向服务端发送协议字段。新基线落盘后清理已发布词典的记录，范围外或禁止发布的词典继续保留。不得以 tick 大小推断版本先后或自动放行未知分叉。
 
-`remote/baseline.json` 记录服务端成功版本、短语合并基线和词典处理模式（`snapshots-only`、兼容逐词典的 `native-command` 或全量 `native-all`）；它不代表 Rime 配置已重新部署。实际短语应用结果由原有 `manifest.json`/备份日志记录。网络中断、版本冲突或上传响应丢失都可重试；本地尚未上传的修改不丢弃。数据库恢复导致服务端版本回退时客户端停止，先核对数据再归档客户端旧基线、使用新状态目录重新同步，不自动重置版本。
+`remote/baseline.json` 记录服务端成功版本、短语合并基线和词典处理模式（`snapshots-only`、兼容逐词典的 `native-command` 或全量 `native-all`）；它不代表 Rime 配置已重新部署。其中 phrase_sync、snapshot_transfer、dictionary_application 分别记录短语同步、快照传输和词典应用状态。网络中断、版本冲突或上传响应丢失都可重试；本地尚未上传的修改不丢弃。数据库恢复导致服务端版本回退时客户端停止，先核对数据再归档客户端旧基线、使用新状态目录重新同步，不自动重置版本。
 
 ## API
 
@@ -148,14 +148,14 @@ GET 返回的本设备快照必须与本地、成功基线、待提交快照或�
 
 | 相对状态目录的路径 | 内容 |
 | --- | --- |
-| `manifest.json`、`backups/` | 本地短语应用记录和旧文件 |
+|  `direct-migration/`、`remote/backups/` | 迁移记录及短语备份 |
 | `remote/baseline.json` | 成功同步的版本、配置及词典基线 |
 | `remote/pending.json` | 上传结果不确定时的待确认提交，用于响应丢失恢复 |
 | `remote/conflicts.json` | 短语冲突的 base/local/remote 内容 |
 | `dictionaries/backups/` | 被替换的原生词典快照 |
 | `third-party/receipt.json`、`schedule.json`、`backups/` | 上游版本、调度与刷新备份 |
 
-启用远端与 `--dictionary-store` 互斥。远端失败或冲突时跳过该轮短语应用，第三方刷新按独立周期继续处理。`sync` 和显式冲突选边仅作用于首轮。`--dry-run` 不联网、不执行原生命令、不写状态。
+启用远端与 `--dictionary-store` 互斥。远端失败或冲突时保留本地短语，第三方刷新按独立周期继续处理。`sync` 和显式冲突选边仅作用于首轮。`--dry-run` 不联网、不执行原生命令、不写状态。
 
 服务端由 Gunicorn 托管标准库 WSGI 应用，SQLite WAL 保存每用户版本、短语与各设备快照，以事务检查提交版本。同用户共享短语，每台设备仅能写自己的快照；重复提交相同内容不增加版本。服务端不自行累加词频。
 
@@ -167,7 +167,7 @@ Compose 使用外部 Caddy 网络，容器别名 `rime-sync`、内部端口 8080
 
 third-party.json 无版本的旧配置只管理词典。v2 使用明确文件清单，按平台选择前端 YAML。雾凇 Git tree 限 256 MiB，锁定提交并核对 Git blob、词典头、方案和关联依赖。模型按 GitHub LTS Release 资产 ID 流式下载，限 1 GiB，要求 SHA-256。摘要证明内容与上游元数据一致，不能保证 Lua 安全。具体操作见[用户指南](README.md#4-第三方资源升级)。
 
-工作流 v6 在第三方阶段检查、暂存并处理接管。review 和 approved 绑定版本、目标、策略及文件前后指纹。cold_word_drop 的 *_words.lua 仅缺失时初始化。上游变更需维护本地清单。观察文件、个人补丁、短语、运行数据始终排除，清单缩小不删除文件。
+工作流 v7 在第三方阶段检查、暂存并处理接管。review 和 approved 绑定版本、目标、策略及文件前后指纹。cold_word_drop 的 *_words.lua 仅缺失时初始化。上游变更需维护本地清单。观察文件、个人补丁、短语、运行数据始终排除，清单缩小不删除文件。
 
 在 third-party 状态目录保存 cache、schedule.json、backups 和 transaction.json。空闲并持有维护锁后复核资源，逐文件备份替换，部署成功且指纹一致才写 receipt.json。失败恢复原文件并重新部署，未完成事务优先恢复，遇到并发修改停止。部署阶段复用成功指纹。更新未启用或尚未到期时保留原资源。
 
@@ -221,7 +221,7 @@ Windows 与 Unix 使用平台原生全量同步语义。新部署可用 `--nativ
 - HTTPS 请求先确认服务端允许完整范围，再接收快照和执行原生命令；服务端缺项时报告具体名称并停止，需维护者对齐服务端清单后重建容器。若服务端明确启用按用户动态词典扩展，客户端可按下文 API 申请追加并重新 GET 核对；不能自行扩大静态配置范围。
 - 调用前后再次检查范围；运行期间出现新词典时补齐清单并停止本轮上传。内置全量同步须先安全初始化清单内远端独有词典，再执行前端全量同步；自定义包装器未处理的新名称仍报告尚未导入，不把复制成功计为合并成功。
 - 调用前保留已有本机快照；Windows 另备份原生会覆盖的同步目录 YAML/TXT 副本。不会复制活动 LevelDB 文件，也不把快照备份描述为全部活动数据库的精确回滚镜像。部分原生合并后失败时保留数据，由原生合并语义支持重试，不手动覆盖数据库。
-- 原生命令失败、超时、完成凭据缺失或范围变化时不上传本轮快照，不推进原生成功记录。原生结果单独写入状态目录 `native-all/runs/<本轮ID>/result.json` 和 `native-all/latest.json`；HTTPS 成功版本仍由 `remote/baseline.json` 记录，短语应用由原有配置状态记录。
+- 原生命令失败、超时、完成凭据缺失或范围变化时不上传本轮快照，不推进原生成功记录。原生结果单独写入状态目录 `native-all/runs/<本轮ID>/result.json` 和 `native-all/latest.json`；HTTPS 成功版本仍由 `remote/baseline.json` 记录，短语结果也记入该基线。
 - `/sync` 附带备份的配置文件留在原生同步目录，不扩大 `configuration.files`，不上传第三方资源。每轮原生快照备份和结果保留在私有状态目录，历史备份仅按下文的完成凭据及保留策略清理。
 
 ### Windows 入口与完成判定
@@ -303,13 +303,12 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 
 | 计划 | 版本与动作 | 约束 |
 | --- | --- | --- |
-| configuration-plan | v1；create/replace/delete/skip | before/after 为 SHA-256 或 null，动作须与指纹一致 |
 | native-plan | v1；execute/defer/skip/observe | 包含 last_success_at；observe 表示待运行时空闲探测 |
-| workflow-plan | v6，evaluate/skip | 固定七个阶段，拒绝旧工作流 |
+| workflow-plan | v7，evaluate/skip | 固定六个阶段，拒绝旧工作流 |
 
-v6 依次处理 HTTPS、短语应用、共享目录快照、第三方词典、部署、日志和备份清理。启用 HTTPS 后短语应用依赖远端成功。普通网络失败不阻止已落地外部配置的部署。第三方刷新失败时暂缓部署。
+v7 依次处理 HTTPS（含短语）、共享目录快照、第三方词典、部署、日志和备份清理。普通网络失败不阻止已落地外部配置的部署。第三方刷新失败时暂缓部署。
 
-`plan --json` 只观察当前本地状态，不联网、不启动前端、不写路径记忆/状态或扩充清单；不包含令牌或词典正文。保存的计划不能作为执行输入。实际执行必须在远端合并后重新规划，并在备份、写入前复核源与目标指纹；保留锁、备份、CAS 和原生凭据检查。
+`plan --json` 只观察当前本地状态，不联网、不启动前端、不写路径记忆/状态或扩充清单；不包含令牌或词典正文。保存的计划不能作为执行输入。实际执行重新观察文件，并在备份、写入前复核实际短语指纹；保留锁、备份、CAS 和原生凭据检查。
 
 `workflow-plan.json` 与 `workflow-result.json` 保存本轮计划和结果，结果版本与计划一致；开始时记录 pending，随后记录 success/skipped/deferred/blocked/failed，异常时标出失败及未执行阶段。原生计划保存在 `native-all/plan.json`。禁止沿用上一轮成功记录掩盖本轮中断。
 
@@ -317,7 +316,7 @@ v6 依次处理 HTTPS、短语应用、共享目录快照、第三方词典、�
 
 ### 通用完成判据
 
-短语应用、快照传输、原生词典合并、前端部署和 UI 可用性必须分别记账。异步命令退出码 0、旧快照存在、服务 active 或基线模式为 native-all，都不能单独证明本轮原生操作完成。
+短语同步、快照传输、原生词典合并、前端部署和 UI 可用性必须分别记账。异步命令退出码 0、旧快照存在、服务 active 或基线模式为 native-all，都不能单独证明本轮原生操作完成。
 
 部署与同步共用目标维护锁；运行期间必须匹配本轮进程、开始事件、操作类型、范围与成功结果，拒绝旧日志、截断、并发维护和前端重启。Unix librime 通过版本化 C API 访问时按 `data_size` 校验函数指针；Windows DLL 和鼠须管运行库不可假定导出相同符号。不得打开或复制活动数据库用于验证。
 
@@ -348,7 +347,7 @@ Windows 文件同步使用支持 `fsync` 的可写句柄；测试显式关闭 SQ
 
 `automation.json` 的 `deployment.commands` 使用按平台配置的绝对路径参数数组，优先于内置适配器。包装器读取 `RIME_USER_DIR`、`RIME_DEPLOY_IDLE_SECONDS`，等待真实原生完成后在 `RIME_DEPLOY_RECEIPT` 写入 `{"status":"success"}`；未开始可写 deferred。240 秒超时或缺凭据视为失败。远端主题不得携带本机执行命令。
 
-`deploy` 仅用于显式单次短语应用与部署：保留范围、备份、锁、执行前指纹复核及完成凭据，只跳过部署的 unchanged/retry_at，并给予本次手动空闲许可；不修改共享 IdleProvider 或持久化策略。外部包装器收到零空闲阈值仍须返回完成凭据，deferred/失败返回非零。
+`deploy` 仅用于直接部署实际目录，不复制短语。保留范围、锁、执行前指纹复核及完成凭据，只跳过部署的 unchanged/retry_at，并给予本次手动空闲许可；不修改共享 IdleProvider 或持久化策略。外部包装器收到零空闲阈值仍须返回完成凭据，deferred/失败返回非零。
 
 该入口不进入云同步、词典交换、第三方下载或词典限频；记录独立 `deployment-test-result.json`，不覆盖完整工作流结果。CLI 拒绝与持续服务、初始化、发现及同步动作混用，服务参数白名单不得保存此开关。dry-run 不创建状态、路径记忆或平台执行器。验证时比较执行前后原生词典调度状态，确保手动部署未绕过词典冷却。
 
@@ -362,7 +361,7 @@ Windows 文件同步使用支持 `fsync` 的可写句柄；测试显式关闭 SQ
 
 ## 同步配置与 Git 边界
 
-短语源由 Git 忽略。旧配置副本及示例不再维护，历史记录未重写。保留无关第三方资源。
+短语保存在实际用户目录。旧配置副本及示例不再维护，历史记录未重写。保留无关第三方资源。
 Docker 使用白名单，只打包代码、公开策略和运行依赖；测试阶段按需加入测试文件，不能带入私有连接、身份、个人配置或词典。需要完整配置源的验收在独立工作副本初始化，不在活动配置上补造测试数据。
 
 ## 开发与验证

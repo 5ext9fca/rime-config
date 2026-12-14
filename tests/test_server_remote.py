@@ -14,7 +14,6 @@ sys.path.insert(0, str(ROOT))
 from server.app import create_app
 import client.application.cloud_sync as remote
 import client.transport.http_transport as http_transport
-from client.core.configuration import apply
 from test_dictionary_bootstrap import NATIVE_MANAGER
 
 
@@ -138,14 +137,15 @@ class RemoteTests(ServerFixture):
         self.config = {'enabled': True, 'url': 'https://example.test/rime/v1/state', 'token_env': 'RIME_SYNC_TOKEN',
                        'interval_seconds': 60, 'retry_seconds': 10, 'timeout_seconds': 5}
         for device in ('a', 'b'):
-            source = self.root / device / 'config'
+            source = self.root / device / 'rime'
             source.mkdir(parents=True)
+            (source / "installation.yaml").write_text("installation_id: " + device)
             (source / 'custom_phrase.txt').write_text('initial-a')
             (source / 'b.custom.yaml').write_text('initial-b')
 
     def run_sync(self, device='a', **kw):
         root = self.root / device
-        return remote.synchronize(self.config, self.scope, root / 'config', root / 'rime/sync', device,
+        return remote.synchronize(self.config, self.scope, root / 'rime', root / 'rime/sync', device,
                                   root / 'state', transport=kw.pop('transport', self.transport(device)), force=True, **kw)
 
     def test_legacy_server_cannot_write_external_files(self):
@@ -159,7 +159,7 @@ class RemoteTests(ServerFixture):
             response['configuration']['b.custom.yaml'] = encoded('remote')
             return response
         self.run_sync(transport=legacy)
-        self.assertEqual((self.root / 'a/config/b.custom.yaml').read_text(), 'initial-b')
+        self.assertEqual((self.root / 'a/rime/b.custom.yaml').read_text(), 'initial-b')
         state = json.loads((self.root / 'a/state/baseline.json').read_bytes())
         self.assertEqual(set(state['configuration']), {'custom_phrase.txt'})
 
@@ -176,20 +176,18 @@ class RemoteTests(ServerFixture):
     def test_two_clients_merge_apply_and_tombstone(self):
         self.run_sync('a')
         self.run_sync('b')
-        (self.root / 'a/config/custom_phrase.txt').write_text('edit-a')
+        (self.root / 'a/rime/custom_phrase.txt').write_text('edit-a')
         self.run_sync('a')
-        (self.root / 'b/config/b.custom.yaml').write_text('edit-b')
+        (self.root / 'b/rime/b.custom.yaml').write_text('edit-b')
         self.run_sync('b')
         self.run_sync('a')
         for device in ('a', 'b'):
-            self.assertEqual((self.root / device / 'config/custom_phrase.txt').read_text(), 'edit-a')
-            self.assertEqual((self.root / device / 'config/b.custom.yaml').read_text(), 'edit-b' if device=='b' else 'initial-b')
-        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'], allow_empty=True)
-        (self.root / 'a/config/custom_phrase.txt').unlink()
+            self.assertEqual((self.root / device / 'rime/custom_phrase.txt').read_text(), 'edit-a')
+            self.assertEqual((self.root / device / 'rime/b.custom.yaml').read_text(), 'edit-b' if device=='b' else 'initial-b')
+        (self.root / 'a/rime/custom_phrase.txt').unlink()
         self.run_sync('a')
         self.run_sync('b')
-        self.assertFalse((self.root / 'b/config/custom_phrase.txt').exists())
-        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'], allow_empty=True)
+        self.assertFalse((self.root / 'b/rime/custom_phrase.txt').exists())
         self.assertFalse((self.root / 'b/rime/custom_phrase.txt').exists())
         self.assertIsNone(self.call()[1]['configuration']['custom_phrase.txt'])
 
@@ -231,12 +229,12 @@ class RemoteTests(ServerFixture):
     def test_conflict_blocks_upload_and_explicit_local_resolution(self):
         self.run_sync('a')
         self.run_sync('b')
-        (self.root / 'a/config/custom_phrase.txt').write_text('A')
-        (self.root / 'b/config/custom_phrase.txt').write_text('B')
+        (self.root / 'a/rime/custom_phrase.txt').write_text('A')
+        (self.root / 'b/rime/custom_phrase.txt').write_text('B')
         self.run_sync('a')
         with self.assertRaises(remote.RemoteError):
             self.run_sync('b')
-        self.assertEqual((self.root / 'b/config/custom_phrase.txt').read_text(), 'B')
+        self.assertEqual((self.root / 'b/rime/custom_phrase.txt').read_text(), 'B')
         self.assertTrue((self.root / 'b/state/conflicts.json').exists())
         self.assertEqual(self.call()[1]['configuration']['custom_phrase.txt'], encoded('A'))
         self.run_sync('b', resolve='local')
@@ -279,7 +277,7 @@ class RemoteTests(ServerFixture):
             request.assert_not_called()
         self.assertFalse((self.root / 'a/state').exists())
         self.run_sync('a')
-        (self.root / 'b/config/custom_phrase.txt').write_text('different initial content')
+        (self.root / 'b/rime/custom_phrase.txt').write_text('different initial content')
         with self.assertRaises(remote.RemoteError):
             self.run_sync('b')
         self.scope['configuration']['enabled'] = False
@@ -297,7 +295,7 @@ class RemoteTests(ServerFixture):
         with self.assertRaises(remote.RevisionChanged):
             self.run_sync('a', transport=race)
         self.assertFalse((self.root / 'a/state/baseline.json').exists())
-        self.assertEqual((self.root / 'a/config/b.custom.yaml').read_text(), 'initial-b')
+        self.assertEqual((self.root / 'a/rime/b.custom.yaml').read_text(), 'initial-b')
 
     def test_lost_response_then_new_local_edits_recover_from_pending(self):
         folder = self.root / 'a/rime/sync/a'
@@ -311,7 +309,7 @@ class RemoteTests(ServerFixture):
             return result
         with self.assertRaises(remote.RemoteError):
             self.run_sync(transport=lose_reply)
-        (self.root / 'a/config/custom_phrase.txt').write_text('new local edit')
+        (self.root / 'a/rime/custom_phrase.txt').write_text('new local edit')
         new_snapshot = snapshot('a').replace(b'c=1', b'c=2')
         (folder / 'rime_ice.userdb.txt').write_bytes(new_snapshot)
         self.run_sync()
@@ -362,7 +360,7 @@ class RemoteTests(ServerFixture):
         self.assertFalse(journal.exists())
         root = self.root / 'a'
         send_again = unittest.mock.Mock()
-        result = remote.synchronize(self.config, self.scope, root / 'config', root / 'rime/sync',
+        result = remote.synchronize(self.config, self.scope, root / 'rime', root / 'rime/sync',
                                     'a', root / 'state', transport=send_again)
         self.assertEqual(result, 'not-due')
         send_again.assert_not_called()
@@ -429,17 +427,15 @@ class RemoteTests(ServerFixture):
     def test_remote_changes_backup_local_and_all_file_deletion_applies(self):
         self.run_sync('a')
         self.run_sync('b')
-        (self.root / 'a/config/custom_phrase.txt').write_text('remote edit')
+        (self.root / 'a/rime/custom_phrase.txt').write_text('remote edit')
         self.run_sync('a')
         self.run_sync('b')
         backups = list((self.root / 'b/state/backups').glob('*/custom_phrase.txt'))
         self.assertEqual(backups[0].read_text(), 'initial-a')
-        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'], allow_empty=True)
         for name in self.scope['configuration']['files']:
-            (self.root / 'a/config' / name).unlink()
+            (self.root / 'a/rime' / name).unlink()
         self.run_sync('a')
         self.run_sync('b')
-        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'], allow_empty=True)
         for name in self.scope['configuration']['files']:
             self.assertFalse((self.root / 'b/rime' / name).exists())
 
@@ -459,7 +455,7 @@ class RemoteTests(ServerFixture):
         from client.maintenance.native_sync import FullNativeSync
         from client.maintenance.dictionary_bootstrap import ensure
         self.assertEqual(self.upload(dictionaries={'rime_ice':remote.encode(snapshot('a'))})[0],200)
-        root=self.root/'b';target=root/'rime';target.mkdir();(target/'installation.yaml').write_text('installation_id: b\n')
+        root=self.root/'b';target=root/'rime';target.mkdir(exist_ok=True);(target/'installation.yaml').write_text('installation_id: b\n')
         native=FullNativeSync(target,target/'sync','b',self.root/'scope.json',root/'native',builtin=True)
         class RealIsolatedExecutor:
             platform=native_platform
@@ -481,3 +477,34 @@ class RemoteTests(ServerFixture):
         self.run_sync('b',native=native)
         self.assertEqual(native.application['reason'],'interval')
         self.assertEqual(self.call(device='b')[1]['revision'],version)
+
+    def test_missing_installation_does_not_publish_deletion(self):
+        self.run_sync()
+        (self.root / "a/rime/custom_phrase.txt").unlink()
+        (self.root / "a/rime/installation.yaml").unlink()
+        with self.assertRaises(remote.RemoteError):
+            self.run_sync()
+        self.assertEqual(self.call()[1]["configuration"]["custom_phrase.txt"], encoded("initial-a"))
+
+    def test_edit_during_upload_survives_and_retries(self):
+        send = self.transport("a")
+        phrase = self.root / "a/rime/custom_phrase.txt"
+        def concurrent(config, method, payload=None):
+            response = send(config, method, payload)
+            if method == "PATCH":
+                phrase.write_text("edited")
+            return response
+        with self.assertRaises(remote.RemoteError):
+            self.run_sync(transport=concurrent)
+        self.assertEqual(phrase.read_text(), "edited")
+        self.run_sync()
+        self.assertEqual(self.call()[1]["configuration"]["custom_phrase.txt"], encoded("edited"))
+
+    def test_first_pull_and_standalone_snapshot_directory(self):
+        self.run_sync()
+        target = self.root / "b/rime"
+        phrase = target / "custom_phrase.txt"
+        phrase.unlink()
+        remote.synchronize(self.config, self.scope, target, self.root / "external", "b",
+                           self.root / "b/state", transport=self.transport("b"))
+        self.assertEqual(phrase.read_text(), "initial-a")

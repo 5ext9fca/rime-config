@@ -2,19 +2,17 @@
 import hashlib
 import json
 import math
-import re
 
 PLATFORMS = {'windows', 'linux', 'macos'}
-KINDS = {'configuration-plan', 'native-plan', 'workflow-plan'}
+KINDS = {'native-plan', 'workflow-plan'}
 FIELDS = {'kind', 'version', 'platform', 'steps'}
 STEP_FIELDS = {'id', 'action', 'reason', 'requires', 'details'}
 ACTIONS = {
-    'configuration-plan': {'create', 'replace', 'delete', 'skip'},
     'native-plan': {'execute', 'defer', 'skip', 'observe'},
     'workflow-plan': {'evaluate', 'skip'},
 }
-STAGES = ('remote-sync', 'phrase-apply', 'dictionary-exchange', 'third-party-refresh')
-STAGES_V6 = STAGES + ('frontend-deploy', 'log-cleanup', 'backup-cleanup')
+STAGES = ('remote-sync', 'dictionary-exchange', 'third-party-refresh')
+STAGES_V7 = STAGES + ('frontend-deploy', 'log-cleanup', 'backup-cleanup')
 
 
 def step(identifier, action, reason, details=None, requires=()):
@@ -23,7 +21,7 @@ def step(identifier, action, reason, details=None, requires=()):
 
 
 def envelope(kind, platform, steps):
-    value = dict(kind=kind, version=6 if kind == "workflow-plan" else 1, platform=platform, steps=steps)
+    value = dict(kind=kind, version=7 if kind == "workflow-plan" else 1, platform=platform, steps=steps)
     validate(value, kind)
     return value
 
@@ -31,7 +29,7 @@ def envelope(kind, platform, steps):
 def validate(value, kind=None):
     if (not isinstance(value, dict) or set(value) != FIELDS or not isinstance(value['kind'], str) or value['kind'] not in KINDS
             or (kind and value['kind'] != kind) or type(value['version']) is not int
-            or value['version'] != (6 if value['kind']=='workflow-plan' else 1) or not isinstance(value['platform'], str) or value['platform'] not in PLATFORMS
+            or value['version'] != (7 if value['kind']=='workflow-plan' else 1) or not isinstance(value['platform'], str) or value['platform'] not in PLATFORMS
             or not isinstance(value['steps'], list)):
         raise ValueError('不支持的计划类型、版本、平台或字段')
     seen = set()
@@ -47,18 +45,11 @@ def validate(value, kind=None):
             raise ValueError('计划动作、依赖或字段无效')
         seen.add(item['id'])
         details = item['details']
-        if value['kind'] == 'configuration-plan':
-            if set(details) != {'before', 'after'} or not all(v is None or isinstance(v, str) and re.fullmatch('[0-9a-f]{64}', v) for v in details.values()):
-                raise ValueError('文件计划指纹无效')
-            before, after = details['before'], details['after']
-            expected = 'skip' if before == after else 'delete' if after is None else 'create' if before is None else 'replace'
-            if item['action'] != expected:
-                raise ValueError('文件计划动作与指纹不一致')
-        elif value['kind'] == 'native-plan':
+        if value['kind'] == 'native-plan':
             stamp = details.get('last_success_at')
             if set(details) != {'last_success_at'} or type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0:
                 raise ValueError('原生计划成功时间无效')
-    if value['kind'] == 'workflow-plan' and tuple(i['id'] for i in value['steps']) != STAGES_V6:
+    if value['kind'] == 'workflow-plan' and tuple(i['id'] for i in value['steps']) != STAGES_V7:
         raise ValueError('工作流阶段必须符合固定顺序')
     if value['kind'] == 'native-plan' and (len(value['steps']) != 1 or value['steps'][0]['id'] != 'native-sync'):
         raise ValueError('原生计划必须只有一个全量同步动作')
@@ -72,19 +63,6 @@ def dumps(value):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest() if data is not None else None
-
-
-def configuration(platform, files, destinations, managed):
-    """Values are bytes observed by the caller; plans contain hashes only."""
-    steps = []
-    for name in sorted(set(files) | set(managed)):
-        before, after = destinations.get(name), files.get(name)
-        action = ('skip' if before == after else 'delete' if after is None
-                  else 'create' if before is None else 'replace')
-        steps.append(step(name, action, 'unchanged' if action == 'skip' else
-                          'source-removed' if action == 'delete' else 'source-changed',
-                          {'before': digest(before), 'after': digest(after)}))
-    return envelope('configuration-plan', platform, steps)
 
 
 def maintenance(platform, policy, schedule, fingerprint, now, idle=None):
@@ -127,9 +105,6 @@ def workflow(platform, *, remote, configuration, dictionaries, store, third_part
         step('remote-sync', 'evaluate' if remote else 'skip',
              'runtime-cas-and-schedule' if remote else 'disabled',
              {'native_backend': native_backend if dictionaries else 'disabled'}),
-        step('phrase-apply', 'evaluate' if config else 'skip',
-             'recheck-after-remote-merge' if remote else 'local-authority',
-             requires=['remote-sync'] if remote else []),
         step('dictionary-exchange', 'evaluate' if exchange else 'skip',
              'shared-store' if exchange else 'handled-by-remote' if remote else 'disabled',
              {'native_backend': native_backend}),
@@ -146,7 +121,7 @@ def execute_workflow(plan, handlers, publish=None):
     semantics. Unexpected exceptions still abort, preserving current behavior.
     """
     validate(plan, 'workflow-plan')
-    if set(handlers) != set(STAGES_V6) or not all(callable(v) for v in handlers.values()):
+    if set(handlers) != set(STAGES_V7) or not all(callable(v) for v in handlers.values()):
         raise ValueError('工作流执行器不完整')
     report = {'kind': 'workflow-result', 'version': plan['version'], 'platform': plan['platform'],
               'steps': [{'id': i['id'], 'status': 'pending', 'reason': 'not-started'} for i in plan['steps']]}

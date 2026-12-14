@@ -84,15 +84,15 @@ class ClientRetentionTests(unittest.TestCase):
         self.assertEqual(len(list(group.glob('*.json'))),2)
         self.assertEqual(len(list((group/'.completed').glob('*.json'))),2)
 
-    def test_workflow_v6_cleanup_independent_and_legacy_policy_opt_out(self):
+    def test_workflow_v7_cleanup_independent_and_legacy_policy_opt_out(self):
         from client.config.automation import load
         config={'version':1,'linux_theme':True,'deployment':{'enabled':False,'idle_seconds':30,'retry_seconds':900,'commands':{}},
                 'logs':{'enabled':True,'retention_days':30,'max_file_bytes':1000}}
         p=self.root/'auto.json';p.write_text(json.dumps(config));self.assertFalse(load(p)['backups']['enabled'])
         config['backups']=self.policy
         plan=plans.workflow('linux',remote=True,configuration=True,dictionaries=False,store=False,third_party=False,automation=config)
-        self.assertEqual(plan['version'],6)
-        handlers={k:lambda:{'status':'success','reason':'okay'} for k in plans.STAGES_V6}
+        self.assertEqual(plan['version'],7)
+        handlers={k:lambda:{'status':'success','reason':'okay'} for k in plans.STAGES_V7}
         handlers['remote-sync']=lambda:{'status':'failed','reason':'offline'}
         result=plans.execute_workflow(plan,handlers)
         self.assertEqual(result['steps'][-1]['status'],'success')

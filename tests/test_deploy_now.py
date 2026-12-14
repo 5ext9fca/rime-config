@@ -34,7 +34,7 @@ class DeployNowTests(unittest.TestCase):
     def test_preview_is_readonly_and_never_loads_executor(self):
         self.args.dry_run = True
         with patch('client.application.deployment_test.get_executor', side_effect=AssertionError('native access')):
-            self.assertEqual(run(self.args, self.target, self.state, self.source), 0)
+            self.assertEqual(run(self.args, self.target, self.state), 0)
         self.assertFalse(self.state.exists())
         self.assertEqual((self.target/'custom_phrase.txt').read_text(), 'old')
 
@@ -43,22 +43,22 @@ class DeployNowTests(unittest.TestCase):
         with patch('client.application.deployment_test.get_executor', return_value=executor), \
                 patch('client.transport.http_transport.request', side_effect=AssertionError('network')):
             for _ in range(2):
-                self.assertEqual(run(self.args, self.target, self.state, self.source), 0)
+                self.assertEqual(run(self.args, self.target, self.state), 0)
         self.assertEqual(executor.deploy.call_count, 2)
         self.assertEqual(executor.deploy.call_args.kwargs, {'immediate': True})
-        self.assertEqual((self.target/'custom_phrase.txt').read_text(), 'new')
-        self.assertTrue(any(p.read_text() == 'old' for p in self.state.glob('backups/*/files/custom_phrase.txt')))
+        self.assertEqual((self.target/'custom_phrase.txt').read_text(), 'old')
+        self.assertFalse((self.state/'backups').exists())
         self.assertFalse((self.state/'native-all').exists())
         self.assertFalse((self.state/'remote').exists())
 
     def test_failure_recorded_and_explicit_retry_bypasses_backoff(self):
         executor = Mock(); executor.deploy.side_effect = ValueError('native failure')
         with patch('client.application.deployment_test.get_executor', return_value=executor):
-            with self.assertRaises(ValueError):run(self.args, self.target, self.state, self.source)
+            with self.assertRaises(ValueError):run(self.args, self.target, self.state)
             report = json.loads((self.state/'deployment-test-result.json').read_text())
             self.assertEqual(report['status'], 'failed')
             executor.deploy.side_effect = None; executor.deploy.return_value = {'status': 'success'}
-            self.assertEqual(run(self.args, self.target, self.state, self.source), 0)
+            self.assertEqual(run(self.args, self.target, self.state), 0)
 
     def test_cli_rejects_recurring_and_sync_combinations(self):
         for flags in (['--watch'], ['--service','install'], ['--sync-now'], ['--native-sync-builtin'], ['--plan-json']):

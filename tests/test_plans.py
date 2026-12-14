@@ -10,7 +10,6 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import client.core.plans as plans
-import client.core.configuration as sync
 import client.cli as cli
 import client.application.runtime as runtime
 from client.maintenance.native_sync import DEFAULT_SCHEDULE
@@ -25,17 +24,14 @@ class PlanTests(unittest.TestCase):
     def test_cross_platform_configuration_and_native_decisions_match(self):
         expected = None
         for platform in ('windows','linux','macos'):
-            files=plans.configuration(platform, {'a':b'new','b':b'same','d':b'create'},
-                                      {'a':b'old','b':b'same','c':b'delete'}, ['a','b','c'])
-            actual=[(s['id'],s['action']) for s in files['steps']]
-            self.assertEqual(actual,[('a','replace'),('b','skip'),('c','delete'),('d','create')])
+            self.assertEqual(self.workflow(platform)['version'],7)
             native=plans.maintenance(platform,DEFAULT_SCHEDULE,{'last_attempt':10000,'last_success':10000},'x',10001)
             if expected is None:expected=native['steps']
             self.assertEqual(native['steps'],expected)
-            self.assertNotIn('new',plans.dumps(files))  # contents never enter a plan
+
 
     def test_unknown_contracts_rejected_before_dispatch(self):
-        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V6}
+        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V7}
         cases=[]
         for field,value in [('version',2),('version',True),('kind','unknown'),('platform','unknown'),('platform','wsl')]:
             plan=self.workflow();plan[field]=value;cases.append(plan)
@@ -47,21 +43,19 @@ class PlanTests(unittest.TestCase):
         for handler in handlers.values():handler.assert_not_called()
 
     def test_dependency_failure_does_not_block_independent_refresh(self):
-        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V6}
+        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V7}
         handlers['remote-sync'].return_value={'status':'failed','reason':'network'}
         result=plans.execute_workflow(self.workflow(),handlers)
-        handlers['phrase-apply'].assert_not_called()
         handlers['third-party-refresh'].assert_called_once()
-        self.assertEqual(result['steps'][1]['status'],'blocked')
-        self.assertEqual(result['steps'][2]['status'],'skipped')
+        self.assertEqual(result['steps'][1]['status'],'skipped')
 
     def test_report_marks_aborted_run_instead_of_old_success(self):
         published=[]
-        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V6}
-        handlers['phrase-apply'].side_effect=OSError('simulated')
+        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V7}
+        handlers['third-party-refresh'].side_effect=OSError('simulated')
         with self.assertRaises(OSError):plans.execute_workflow(self.workflow(),handlers,publish=lambda r:published.append(copy.deepcopy(r)))
         self.assertEqual(published[0]['steps'][0]['status'],'pending')
-        self.assertEqual(published[-1]['steps'][1]['status'],'failed')
+        self.assertEqual(published[-1]['steps'][2]['status'],'failed')
         self.assertEqual(published[-1]['steps'][-1]['status'],'blocked')
 
     def test_platform_dispatch_is_explicit_and_preserves_service_arguments(self):
@@ -76,19 +70,6 @@ class PlanTests(unittest.TestCase):
             get_executor('macos').service('status',None,None)
             unix.assert_called_once_with('status',None,None,None,'Darwin')
         self.assertEqual(get_executor('linux').observe_idle(30,delegated=True).state,'delegated')
-
-    def test_configuration_plan_is_read_only_and_rechecks_stale_target(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);source=root/'source';target=root/'target';state=root/'state'
-            source.mkdir();target.mkdir()
-            (source/'custom_phrase.txt').write_text('new');(target/'custom_phrase.txt').write_text('old')
-            _,_,plan=sync.observe_configuration(source,target,state)
-            self.assertFalse(state.exists())
-            (target/'custom_phrase.txt').write_text('concurrent edit')
-            with self.assertRaises(ValueError):sync.recheck_configuration(plan,source,target)
-            self.assertEqual((target/'custom_phrase.txt').read_text(),'concurrent edit')
-            bad=copy.deepcopy(plan);bad['steps'][0]['action']='delete'
-            with self.assertRaises(ValueError):plans.validate(bad)
 
     def test_plan_json_no_network_no_state_writes_and_no_token(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,6 +93,7 @@ class PlanTests(unittest.TestCase):
             plan=json.loads(result.stdout);plans.validate(plan)
             self.assertEqual(plan['kind'],'workflow-plan')
             self.assertEqual(plan['steps'][0]['details']['native_preview']['steps'][0]['action'],'observe')
+            self.assertEqual(plan['steps'][0]['details']['phrase']['path'],str(target/'custom_phrase.txt'))
             self.assertNotIn(token,result.stdout)
             self.assertNotIn('SystemExit',result.stdout)
             self.assertFalse((root/'state').exists())

@@ -1,15 +1,15 @@
 # 项目说明
 
-客户端由 uv tool 安装为 `rime-sync`，开发用 `uv run rime-sync`。用户配置根目录默认 `~/.config/rime-sync`，短语源为其下 `config/custom_phrase.txt`。包内模板只读。旧设备用 `rime-sync migrate --from` 迁移，保留状态、凭据和备份。服务端运维入口为 `python -m server devices` 和 `python -m server backup`。
+客户端由 uv tool 安装为 `rime-sync`，开发用 `uv run rime-sync`。用户配置根目录默认 `~/.config/rime-sync`，短语源为实际 Rime 目录的 `custom_phrase.txt`。包内模板只读。旧设备用 `rime-sync migrate`（从工作副本导入时加 `--from`） 迁移，保留状态、凭据和备份。服务端运维入口为 `python -m server devices` 和 `python -m server backup`。
 
 本项目负责 Rime 短语和自动学习词典同步、第三方完整资源升级及原生部署。个人补丁、个人 Lua 和语法配置交由 chezmoi 管理。
 
 ## 客户端最终职责
 
 - 在 Windows 原生、macOS、Ubuntu 上运行，拉取服务端短语与个人词典，合并本地变更，并将更新提交回服务端。
-- 只将短语合并到 `config/custom_phrase.txt` 后应用到实际目录。禁止反向采集实际配置，不写 Linux 主题或偏好。
+- 直接双向同步实际 Rime 目录的 `custom_phrase.txt`，不维护副本。禁止采集其他实际配置，不写 Linux 主题或偏好。
 - 短语同步保留上次成功同步的基线与服务端版本，进行三方合并；同一文件的冲突应保留双方内容并报告，不能用时间戳或整份覆盖静默丢弃修改。提交时校验服务端版本，版本变化后重新拉取合并。
-- 采集本机自动学习词典，合并服务端词典，并通过 Rime 原生机制应用到实际用户词典。短语应用成功、快照传输成功与词典导入成功必须分别记录。
+- 采集本机自动学习词典，合并服务端词典，并通过 Rime 原生机制应用到实际用户词典。短语同步成功、快照传输成功与词典导入成功必须分别记录。
 - 按独立周期从明确配置的第三方上游刷新词典。下载、校验和暂存成功后才替换受管理的第三方词典；失败时保留上一可用版本，不覆盖个人补丁、短语或个人词典。
 - 支持周期执行、离线重试、并发控制、备份和失败恢复；重试不得重复累计词频或丢失本地尚未上传的数据。
 - 平台测试与实机结果分开报告，不把模板模拟视为其他平台实机验收。
@@ -24,7 +24,7 @@
 
 - `paths.json` 声明各平台首次发现的候选路径与标记文件；`paths.local.json` 私有记忆已选目录，不依赖设备令牌初始化。
 - 优先级为显式 `--target`、平台路径记忆、设备配置 target、自动发现。首次发现多个目录必须显式选择；已记忆目录失效时停止，不自动创建或切换。
-- `target discover` 仅查找并记忆；`target rediscover` 忽略旧记忆重新搜索。`--dry-run` 不写记忆。记忆文件不入 Git，不放入配置源或实际目录。
+- `target discover` 仅查找并记忆；`target rediscover` 忽略旧记忆重新搜索。`--dry-run` 不写记忆。记忆文件不入 Git，不放入实际目录。
 
 ## 配置管理
 
@@ -44,8 +44,8 @@
 - 参考 `~/clash-config/server`：Compose 加入公共 Caddy 外部网络，默认 `caddy-public`，别名 `rime-sync`；不发布应用端口到宿主机，不创建第二套公网入口。
 - `server/settings.json`（不入 Git）配置用户列表、SQLite 路径和大小限制，SQLite 管理设备及注册摘要、轮换记录；每个令牌只写自己的设备词典，用户数据隔离。短语按用户共享，更新以 SQLite 事务校验基线版本。
 - 仓库只跟踪默认禁用的 `remote.json.example`；首次由 init 创建或复制为 Git 忽略的 `remote.json`，控制客户端 HTTPS 地址、周期和重试。本机 `remote.json` 不进入 Docker 构建上下文。`init` 将本机安装 ID、设备令牌及目标路径保存在用户配置目录中的私有 `device.local.json`（0600、Git 忽略、Docker 排除），运行时自动读取。令牌不得写入 URL、日志或提交到 Git。客户端与服务端均按同步清单限制范围。
-- init 读取真实 installation_id 和 HTTPS 地址，使用统一注册令牌联网自动注册，启用连接并只保存独立设备令牌，不改写安装文件。令牌隐藏输入或通过 `--token-stdin` 提供；设备配置不得位于 `config/` 内。
-- 客户端在 `config/custom_phrase.txt` 与远端之间进行三方比较；冲突保存双方内容，禁止自动选边。显式解决使用 `sync --resolve`。删除用持久化 null 标记，缩小范围不等于删除。
+- init 读取真实 installation_id 和 HTTPS 地址，使用统一注册令牌联网自动注册，启用连接并只保存独立设备令牌，不改写安装文件。令牌隐藏输入或通过 `--token-stdin` 提供；设备配置不得位于实际 Rime 目录内。
+- 客户端在实际目录的 `custom_phrase.txt` 与远端之间进行三方比较；冲突保存双方内容，禁止自动选边。显式解决使用 `sync --resolve`。删除用持久化 null 标记，缩小范围不等于删除。
 - 基线、待确认提交及备份保留在私有状态目录；上传重试必须处理响应丢失，不能因 CAS 失败覆盖其他设备修改。修改 bind mount 的配置后重建容器使其读取新文件。
 
 ## 个人词典云同步

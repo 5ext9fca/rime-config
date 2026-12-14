@@ -19,7 +19,6 @@ def run(args):
             from client.application.migration import migrate
 
             return migrate(args)
-        source = args.config_dir / "config"
         from client.project import template
 
         paths_input = args.paths_config or args.config_dir / "paths.json"
@@ -28,12 +27,6 @@ def run(args):
         from client.config.identity import load_identity, initialize
 
         device_config_path = Path(os.path.abspath(args.device_config.expanduser()))
-        if (
-            device_config_path == source
-            or device_config_path in source.parents
-            or source in device_config_path.parents
-        ):
-            raise ValueError("私有设备配置不能放入待同步的 config/ 目录")
         identity = load_identity(device_config_path)
         from client.config.paths import (
             load_paths,
@@ -50,13 +43,8 @@ def run(args):
                 ).expanduser()
             )
         )
-        if (
-            paths_state == source
-            or paths_state in source.parents
-            or source in paths_state.parents
-            or paths_state == device_config_path
-        ):
-            raise ValueError("路径记忆文件不能与配置源或设备身份文件重叠")
+        if paths_state == device_config_path:
+            raise ValueError("路径记忆文件不能与身份文件重叠")
         target, target_origin = resolve_target(
             paths_config,
             paths_state,
@@ -64,13 +52,19 @@ def run(args):
             identity.get("target"),
             args.command == "target" and args.action == "rediscover",
         )
-        if target == source or target in source.parents or source in target.parents:
-            raise ValueError("实际 Rime 目录不能与短语目录重叠")
+        if target in device_config_path.parents:
+            raise ValueError("设备身份不能放入实际 Rime 目录")
         if paths_state == target or target in paths_state.parents:
             raise ValueError("路径记忆文件不能放入实际 Rime 目录")
         if args.config_dir == target or target in args.config_dir.parents:
             raise ValueError("配置根目录不能位于 Rime 实际目录")
         if args.command != "target":
+            from client.project import POLICIES
+
+            for key in POLICIES:
+                custom = getattr(args, key, None)
+                if custom and target in custom.expanduser().resolve().parents:
+                    raise ValueError("客户端策略和连接文件不能位于实际 Rime 目录")
             configure(args, create=not args.dry_run)
         if args.command == "service":
             from client.services.service import manage
@@ -91,7 +85,6 @@ def run(args):
                 args.token_stdin,
                 remote_path=args.remote_config,
                 server_url=args.server_url,
-                source=source,
             )
             remember_target(paths_state, target)
             return 0
@@ -100,21 +93,19 @@ def run(args):
             args.state_dir or Path.home() / ".local/state/rime-config" / key
         ).expanduser()
         state = Path(os.path.abspath(state))
-        if state == source or state in source.parents or source in state.parents:
-            raise ValueError("状态目录不能与短语目录重叠")
         if state == target or state in target.parents or target in state.parents:
             raise ValueError("状态目录不能与实际 Rime 目录重叠")
         if not args.dry_run:
             remember_target(paths_state, target)
         if not args.plan_json:
             print(
-                f"短语源: {source / 'custom_phrase.txt'}\n目标: {target}（{target_origin}）",
+                f"实际 Rime 目录: {target}（{target_origin}）",
                 flush=True,
             )
         if args.command == "deploy":
             from client.application.deployment_test import run
 
-            return run(args, target, state, source)
+            return run(args, target, state)
         force_refresh = args.force or args.refresh_resources
         force_remote = args.command == "sync" or args.sync_on_start
         resolution = args.resolve

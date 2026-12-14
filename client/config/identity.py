@@ -74,11 +74,10 @@ def installation_id(target):
 
 
 def initialize(
-    path, target, device_id=None, token_stdin=False, *, remote_path, server_url=None, source=None
+    path, target, device_id=None, token_stdin=False, *, remote_path, server_url=None
 ):
     import secrets
     from client.project import DEFAULTS
-    source=source or Path(path).parent/"config"
     from client.storage.file_lock import lock_exclusive
     from client.transport.http_transport import load_remote, request, validate_remote
     from client.transport.remote_errors import RemoteError, RevisionChanged
@@ -96,8 +95,8 @@ def initialize(
         raise ValueError("私有文件路径冲突")
     for f in files:
         safe_path(f.parent, f.name)
-        if target in f.resolve().parents or source in f.resolve().parents:
-            raise ValueError("私有文件不能放入 Rime 或配置源")
+        if target in f.resolve().parents:
+            raise ValueError("私有文件不能放入 Rime 目录")
     config = load_remote(remote if remote.exists() else DEFAULTS / "remote.json.example")
     default = config["url"] if "YOUR_PUBLIC_HOST" not in config["url"] else ""
     if not server_url and not token_stdin and sys.stdin.isatty():

@@ -19,7 +19,7 @@ def build_parser():
         description=__doc__,
         epilog="常用示例：rime-sync init · rime-sync plan --json · rime-sync service install --native-sync-builtin",
     )
-    root.add_argument("--version", action="version", version="%(prog)s 1.0.0")
+    root.add_argument("--version", action="version", version="%(prog)s 1.1.0")
     commands = root.add_subparsers(dest="command", title="命令", required=True)
 
     def leaf(
@@ -102,12 +102,12 @@ def build_parser():
     p = leaf(
         commands,
         "migrate",
-        "从旧工作副本迁移，执行前请停止旧服务",
+        "切换为直接同步 Rime 目录，执行前请停止旧服务",
         policies=("remote_config",),
         preview=True,
     )
     p.add_argument(
-        "--from", dest="legacy", type=Path, required=True, help="旧工作副本根目录"
+        "--from", dest="legacy", type=Path, help="从旧工作副本导入，默认迁移当前用户配置"
     )
     p.add_argument("--rime-sync-dir", type=Path)
     for name, desc in [
@@ -142,7 +142,7 @@ def build_parser():
     leaf(
         commands,
         "deploy",
-        "立即应用短语并部署，不联网",
+        "立即部署实际 Rime 目录，不联网",
         policies=resources,
         preview=True,
     )
