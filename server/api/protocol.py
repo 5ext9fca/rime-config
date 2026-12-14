@@ -1,6 +1,7 @@
 import json
-from server.shared import HEADER, __version__
+
 from server.errors import APIError
+from server.shared import HEADER, __version__
 
 
 def reply(start_response, status, value):

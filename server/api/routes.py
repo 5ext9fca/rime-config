@@ -1,14 +1,15 @@
-from server.shared import INFO, compatible, load_scope
-from server.api.protocol import body
 from server.api.health import health
+from server.api.protocol import body
+from server.errors import APIError
 from server.identity import registration, rotation
 from server.identity.authentication import require
+from server.shared import INFO, compatible
 from server.storage.database import transaction
-from server import scopes
-from server.errors import APIError
+from server.sync.scope import expand
+from server.sync.service import transact
 
 
-def dispatch(environ, settings, path, scope_path, transact):
+def dispatch(environ, settings, path, scope_path):
     route = environ.get("PATH_INFO", "")
     method = environ.get("REQUEST_METHOD", "")
     if route == "/healthz" and method == "GET":
@@ -32,32 +33,14 @@ def dispatch(environ, settings, path, scope_path, transact):
     if not state and not refresh and route != "/rime/v1/scope/dictionaries":
         raise APIError(404, "Not found")
     if state and method == "GET":
-        return 200, transact(None, token)
+        return 200, transact(settings, path, scope_path, token)
     with transaction(path) as db:
-        identity, _ = require(db, users, token, refresh)
+        require(db, users, token, refresh)
     if method != ("PATCH" if state else "POST"):
         raise APIError(405, "Use GET or PATCH")
     payload = body(environ, settings)
     if state:
-        return 200, transact(identity, token, payload)
+        return 200, transact(settings, path, scope_path, token, payload)
     if refresh:
         return 200, rotation.refresh(path, users, token, payload)
-    with transaction(path, write=True) as db:
-        identity, _ = require(db, users, token)
-        scope = load_scope(scope_path)
-        if (
-            not settings["auto_expand_dictionaries"]
-            or not scope["dictionaries"]["enabled"]
-        ):
-            raise APIError(403, "Scope expansion disabled")
-        if set(payload) != {"names"}:
-            raise APIError(400, "Invalid scope payload")
-        return 200, {
-            "names": scopes.extend_scope(
-                db,
-                identity["user"],
-                payload["names"],
-                scope["dictionaries"]["names"],
-                settings["max_dictionaries"],
-            )
-        }
+    return 200, expand(settings, path, scope_path, token, payload)
