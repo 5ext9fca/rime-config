@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 import sqlite3
-from server.management import devices, backup as backup_worker
+from server.management import devices, database, backup as backup_worker
 
 
 def main(argv=None):
@@ -25,6 +25,7 @@ def main(argv=None):
             ("rotate", "list", "revoke", "release"),
             devices.execute,
         ),
+        ("database", "数据库", ("status", "migrate", "rollback"), database.execute),
         ("backup", "本机备份", ("run", "watch", "health"), backup_worker.execute),
     ]:
         commands = groups.add_parser(
@@ -32,7 +33,7 @@ def main(argv=None):
         ).add_subparsers(dest="action", required=True)
         for name in actions:
             p = commands.add_parser(name, allow_abbrev=False)
-            p.set_defaults(execute=execute, force=False, poll_seconds=60)
+            p.set_defaults(execute=execute, dry_run=False, force=False, poll_seconds=60)
             p.add_argument(
                 "--settings",
                 type=Path,
@@ -42,6 +43,9 @@ def main(argv=None):
                 p.add_argument("user")
                 if name in ("revoke", "release"):
                     p.add_argument("device")
+            elif group == "database":
+                if name != "status":
+                    p.add_argument("--dry-run", action="store_true")
             elif name == "run":
                 p.add_argument("--force", action="store_true")
             else:
@@ -49,7 +53,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         return args.execute(args, parser) or 0
-    except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
+    except (
+        OSError,
+        sqlite3.Error,
+        ValueError,
+        KeyError,
+        TypeError,
+        RecursionError,
+    ) as exc:
         print("管理操作失败：" + type(exc).__name__, file=sys.stderr)
         return 1
 

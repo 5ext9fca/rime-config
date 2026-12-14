@@ -114,7 +114,7 @@ class ServerBackupTests(unittest.TestCase):
             credentials.register(db,'test',dict(device='a',token='x'*40))
             credentials.rotate(db,dict(user='test',device='a'),'current','y'*40)
             scopes.extend_scope(db,'test',['extra'],['rime_ice'],128)
-            db.execute('INSERT INTO states VALUES (?,?,?)',('test',5,json.dumps({'configuration':{},'dictionaries':{}})))
+            db.execute('INSERT INTO user_states VALUES (?,?)',('test',5))
 
     def test_independent_worker_backup_restores_rotated_identity_and_scope(self):
         result=backup_worker.tick(self.path)
@@ -129,7 +129,7 @@ class ServerBackupTests(unittest.TestCase):
         app=create_app(directory/'settings.json');status=[]
         data=b''.join(app({'PATH_INFO':'/rime/v1/state','REQUEST_METHOD':'GET','HTTP_X_RIME_SYNC_VERSION':'1.2.0','HTTP_AUTHORIZATION':'Bearer '+'y'*40},lambda s,h:status.append(s)))
         self.assertEqual(status,['200 OK']);value=json.loads(data);self.assertEqual(value['revision'],5);self.assertIn('extra',value['scope']['dictionaries']['names'])
-        with closing(sqlite3.connect(self.database)) as db, db:self.assertEqual(db.execute('SELECT revision FROM states').fetchone()[0],5)
+        with closing(sqlite3.connect(self.database)) as db, db:self.assertEqual(db.execute('SELECT revision FROM user_states').fetchone()[0],5)
         self.assertEqual(set(json.loads(manifest.read_text())['files']),{prefix+'.sqlite3',prefix+'.settings.json',prefix+'.scope.json'})
 
     def test_failure_keeps_previous_and_releases_lease(self):

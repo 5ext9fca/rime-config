@@ -25,7 +25,11 @@ def transact(settings, path, scope_path, token, patch=None):
             if config or values:
                 revision += 1
                 repository.write(
-                    db, user, revision, state, device["device"], config, values
+                    db,
+                    user,
+                    revision,
+                    config,
+                    {device["device"]: values} if values else {},
                 )
         return {
             "revision": revision,
