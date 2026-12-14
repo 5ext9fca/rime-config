@@ -1,3 +1,5 @@
+from server.api.application import application
+from server.identity.authentication import require
 from server.settings import load
 from server.errors import APIError
 """Authenticated, revision-checked Rime state storage behind a TLS reverse proxy."""
@@ -48,7 +50,7 @@ def create_app(settings_path=None):
         configs = set(phrase_files(scope))
         with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
             db.execute('BEGIN IMMEDIATE' if patch is not None else 'BEGIN')
-            if credentials.authenticate(db, users, token)[0]!=device:raise APIError(401,"Revoked")
+            device,_=require(db,users,token)
             if auto_expand and scope['dictionaries']['enabled']:
                 scope['dictionaries']['names'] = sorted(set(scope['dictionaries']['names']) | {r[0] for r in db.execute('SELECT name FROM dictionary_scopes WHERE user=?',(device['user'],))})
             names = set(scope['dictionaries']['names']) if scope['dictionaries']['enabled'] else set()
@@ -87,131 +89,4 @@ def create_app(settings_path=None):
                     'configuration': {k: v for k, v in state['configuration'].items() if k in configs},
                     'dictionaries': {owner: {k: v for k, v in values.items() if k in names} for owner, values in state['dictionaries'].items()}}
 
-    def dispatch(environ):
-        def reply(status,value):return status,value
-        return handle(environ,reply)
-
-    def application(environ,start_response):
-        def reply(status, value):
-            data = json.dumps(value, ensure_ascii=False).encode()
-            statuses = {200: 'OK', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 411: 'Length Required', 413: 'Content Too Large', 415: 'Unsupported Media Type', 429: 'Too Many Requests', 503: 'Service Unavailable'}
-            start_response(f'{status} {statuses[status]}', [(HEADER, __version__), ('Content-Type', 'application/json; charset=utf-8'), ('Content-Length', str(len(data))), ('Cache-Control', 'private, no-store'), ('X-Content-Type-Options', 'nosniff')])
-            return [data]
-        return reply(*dispatch(environ))
-
-    def handle(environ,reply):
-        try:
-            route = environ.get('PATH_INFO', '')
-            method = environ.get('REQUEST_METHOD', '')
-            if route == '/healthz' and method == 'GET':
-                with closing(sqlite3.connect(db_path)) as db, db:
-                    db.execute("SELECT 1 FROM states LIMIT 1")
-                return reply(200, {"status": "ok", **INFO})
-            if route.startswith("/rime/") and not compatible(environ.get("HTTP_X_RIME_SYNC_VERSION")):
-                return reply(400, {"error":"unsupported_version", **INFO})
-            if route == "/rime/v1/version":
-                return reply(200, INFO) if method == "GET" else reply(405, {"error":"Use GET"})
-            if route == "/rime/v1/devices/register":
-                if method != "POST":
-                    return reply(405, {"error": "Use POST"})
-                auth = environ.get("HTTP_AUTHORIZATION", "")
-                with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
-                    db.execute("BEGIN IMMEDIATE")
-                    minute = int(time.time() // 60)
-                    db.execute(
-                        "DELETE FROM registration_limit WHERE minute!=?", (minute,)
-                    )
-                    db.execute(
-                        "INSERT INTO registration_limit VALUES (?,1) ON CONFLICT(minute) DO UPDATE SET attempts=attempts+1",
-                        (minute,),
-                    )
-                    if (
-                        db.execute(
-                            "SELECT attempts FROM registration_limit"
-                        ).fetchone()[0]
-                        > 60
-                    ):
-                        return reply(429, {"error": "Rate limited"})
-                    row = db.execute(
-                        "SELECT user FROM enrollment WHERE hash=?",
-                        (credentials.digest(auth[7:]),),
-                    ).fetchone()
-                    if not auth.startswith("Bearer ") or not row or row[0] not in users:
-                        return reply(401, {"error": "Invalid registration"})
-                    identity = {"user": row[0]}
-            elif route not in (
-                "/rime/v1/state",
-                "/rime/v1/token/refresh",
-                "/rime/v1/scope/dictionaries",
-            ):
-                return reply(404, {"error": "Not found"})
-            else:
-                auth = environ.get("HTTP_AUTHORIZATION", "")
-                with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
-                    db.execute("BEGIN")
-                    identity, auth_kind = credentials.authenticate(
-                        db,
-                        users,
-                        auth[7:] if auth.startswith("Bearer ") else "",
-                        refresh=route == "/rime/v1/token/refresh",
-                    )
-                if identity is None:
-                    return reply(401, {"error": "Invalid credentials"})
-            if method == 'GET' and route == '/rime/v1/state':
-                return reply(200, transact(identity, auth[7:]))
-            if method != ('PATCH' if route == '/rime/v1/state' else 'POST'):
-                return reply(405, {'error': 'Use GET or PATCH'})
-            if environ.get('CONTENT_TYPE', '').split(';')[0] != 'application/json':
-                return reply(415, {'error': 'Expected application/json'})
-            size = environ.get('CONTENT_LENGTH', '')
-            if not size:
-                return reply(411, {'error': 'Content-Length required'})
-            if not size.isdigit():
-                return reply(400, {'error': 'Invalid Content-Length'})
-            size = int(size)
-            if size > settings['max_request_bytes']:
-                return reply(413, {'error': 'Request too large'})
-            body = environ['wsgi.input'].read(size)
-            if len(body) != size:
-                return reply(400, {'error': 'Incomplete body'})
-            payload = json.loads(body)
-            if not isinstance(payload, dict):
-                raise APIError(400, 'Expected JSON object')
-            if route != "/rime/v1/state":
-                with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
-                    db.execute("BEGIN IMMEDIATE")
-                    if route.endswith("/devices/register"):
-                        if db.execute(
-                            "SELECT user FROM enrollment WHERE hash=?",
-                            (credentials.digest(auth[7:]),),
-                        ).fetchone() != (identity["user"],):
-                            raise APIError(401, "Registration expired")
-                        try:
-                            return reply(
-                                200, credentials.register(db, identity["user"], payload)
-                            )
-                        except PermissionError:
-                            raise APIError(409, "Device conflict or limit")
-                    # Revalidate under the mutation lock: another worker may rotate.
-                    identity, auth_kind = credentials.authenticate(
-                        db, users, auth[7:], refresh=route == "/rime/v1/token/refresh"
-                    )
-                    if identity is None:raise APIError(401,'Invalid credentials')
-                    if route.endswith('/token/refresh'):
-                        if set(payload) != {'token'}:raise APIError(400,'Invalid rotation payload')
-                        try:result=credentials.rotate(db,identity,auth_kind,payload['token'])
-                        except PermissionError:raise APIError(409,'Token rotation conflict')
-                    else:
-                        scope=load_scope(scope_path)
-                        if not auto_expand or not scope['dictionaries']['enabled']:raise APIError(403,'Scope expansion disabled')
-                        if set(payload) != {'names'}:raise APIError(400,'Invalid scope payload')
-                        result={'names':scopes.extend_scope(db,identity['user'],payload['names'],scope['dictionaries']['names'],max_dictionaries)}
-                return reply(200,result)
-            return reply(200, transact(identity, auth[7:], payload))
-        except APIError as exc:
-            return reply(exc.status, {'error': exc.message})
-        except (ValueError, TypeError, KeyError):
-            return reply(400, {'error': 'Invalid request or snapshot'})
-        except (OSError, sqlite3.Error):
-            return reply(503, {'error': 'Storage unavailable'})
-    return application
+    return application(settings,db_path,scope_path,transact)
