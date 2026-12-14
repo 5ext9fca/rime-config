@@ -276,7 +276,7 @@ tail -f ~/Library/Logs/rime-config/stdout.log ~/Library/Logs/rime-config/stderr.
 
 默认状态目录为 `~/.local/state/rime-config/<目标路径标识>/`，可用 `--state-dir` 指定。应用日志在其 `logs/` 子目录中，默认保留 30 天、每文件约 10 MiB 后新建文件。
 
-已完成的受管理备份默认每天清理一次，保留 30 天且每类至少最近 7 份，由 `automation.json` 的 `backups` 控制。失败、中断或无法确认完成的备份保留；同步基线、冲突、待上传数据及私有身份不会被清理。旧自定义策略没有 `backups` 字段时默认关闭备份清理。
+已完成的受管理备份默认每天清理一次，保留 30 天且每类至少最近 7 份，由 `automation.json` 的 `backups` 控制。失败、中断或无法确认完成的备份保留；同步基线、冲突、待上传数据及私有身份不会被清理。旧自定义策略须补齐 `backups`，如需关闭清理，请设置 `backups.enabled=false`。
 
 手工恢复前先停止后台同步，并分别将补丁写回 chezmoi、短语写回 实际 Rime 目录的 `custom_phrase.txt`。不要直接覆盖正在使用的词典数据库。服务端备份与人工恢复流程见 [服务端指南](server/README.md#维护与备份)，当前不提供异机备份或恢复向导。
 

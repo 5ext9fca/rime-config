@@ -12,13 +12,14 @@ def plan_cycle(ctx: CycleContext, preview=False):
     dictionaries = ctx.scope["dictionaries"]
     remote = ctx.remote["enabled"]
     files = phrase_files(ctx.scope)
+    recovery = transaction.pending(ctx.third_state)
     plan = workflow(
         platform_key(),
         remote=remote,
         configuration=bool(files),
         dictionaries=dictionaries["enabled"] and bool(dictionaries["names"]),
         store=bool(ctx.store),
-        third_party=ctx.third_party["enabled"],
+        third_party=ctx.third_party["enabled"] or recovery,
         third_party_only=ctx.resources_only,
         automation=ctx.automation,
         resource_mode="check" if ctx.check else "adopt" if ctx.adopt else "full",
@@ -29,7 +30,7 @@ def plan_cycle(ctx: CycleContext, preview=False):
     details = {item["id"]: item["details"] for item in plan["steps"]}
     details["third-party-refresh"].update(
         resources=policy.names(ctx.third_party),
-        recovery=transaction.pending(ctx.third_state),
+        recovery=recovery,
         review=(ctx.third_state / "review.json").exists(),
     )
     if files and not ctx.resources_only:

@@ -24,12 +24,19 @@ def run(args):
         from client.sync.registration import initialize
 
         device_config_path = Path(os.path.abspath(args.device_config.expanduser()))
-        identity = load_identity(device_config_path)
+        identity = {} if args.command == "target" else load_identity(device_config_path)
+        if (
+            args.command == "target"
+            and args.action == "discover"
+            and args.target is None
+        ):
+            from client.config.identity import target_hint
+
+            identity = {"target": target_hint(device_config_path)}
         from client.config.paths import (
             load_paths,
             resolve_target,
             remember_target,
-            existing_target,
         )
 
         paths_config = load_paths(paths_input)

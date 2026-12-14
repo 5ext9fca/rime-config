@@ -49,11 +49,18 @@ def personal_handlers(ctx: CycleContext, recovery_pending, force_remote, resolut
                 else "success"
             )
             return {"status": status, "reason": outcome}
-        except RemoteError as exc:
+        except (RemoteError, BlockingIOError) as exc:
             print(str(exc), file=sys.stderr)
             return {"status": "failed", "reason": "remote-error"}
 
     def run_dictionaries():
+        try:
+            return exchange_dictionaries()
+        except (RemoteError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            print("词典交换失败：" + str(exc), file=sys.stderr)
+            return {"status": "failed", "reason": "dictionary-exchange-error"}
+
+    def exchange_dictionaries():
         from client.sync.exchange import exchange
 
         from client.sync.binding import require_installation

@@ -24,12 +24,14 @@ def run_cycle(
         print(dumps(plan))
         return 0
 
-    pending, resources = resource_handlers(ctx, force_refresh)
-    handlers = {
-        **personal_handlers(ctx, pending, force_remote, resolution),
-        **resources,
-        **cleanup_handlers(ctx),
-    }
+    def prepare():
+        pending, resources = resource_handlers(ctx, force_refresh)
+        return {
+            **personal_handlers(ctx, pending, force_remote, resolution),
+            **resources,
+            **cleanup_handlers(ctx),
+        }
+
     if not args.dry_run:
         atomic_write(safe_path(state, "workflow-plan.json"), dumps(plan).encode())
 
@@ -39,7 +41,9 @@ def run_cycle(
             json.dumps(report, ensure_ascii=False, indent=2).encode(),
         )
 
-    result = execute_workflow(plan, handlers, publish=None if ctx.dry_run else publish)
+    result = execute_workflow(
+        plan, prepare=prepare, publish=None if ctx.dry_run else publish
+    )
     if (
         not ctx.remote["enabled"]
         and not ctx.resources_only

@@ -35,7 +35,10 @@ def check(names, limit):
 
 
 def effective(db, user, settings, scope_path):
-    scope = load_scope(scope_path)
+    try:
+        scope = load_scope(scope_path)
+    except (ValueError,TypeError,KeyError,RecursionError) as exc:
+        raise APIError(503,"Invalid server scope") from exc
     section = scope["dictionaries"]
     if section["enabled"]:
         names = set(section["names"])

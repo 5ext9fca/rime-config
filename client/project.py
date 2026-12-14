@@ -34,4 +34,8 @@ def configure(args, create=False):
         dest = safe_path(root, name)
         if not dest.exists() and create:
             atomic_write(dest, template(name).read_bytes())
-        setattr(args, key, dest if dest.exists() else template(name))
+        setattr(
+            args,
+            key,
+            dest if dest.exists() or args.command == "service" else template(name),
+        )

@@ -68,3 +68,16 @@ def installation_id(target):
     value = next(v for v in match.groups() if v is not None)
     component(value)
     return value
+
+
+def target_hint(path):
+    """Discovery needs only a path, never a valid device token."""
+    safe_path(path.parent, path.name)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    value = data.get("target") if isinstance(data, dict) else None
+    return value if isinstance(value, str) and Path(value).is_absolute() else None
