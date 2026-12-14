@@ -43,7 +43,7 @@ def healthy(path,poll_seconds):
     database,policy=settings(path)
     value=json.loads((database.parent/'backup-worker.json').read_text())
     return (value.get('status')!='failed' and time.time()-value['checked_at']<=max(180,poll_seconds*3)
-            and (not policy['enabled'] or value.get('last_success_at',0)>0))
+            and (not policy['enabled'] or value.get('last_success_at',0)>0 and time.time()-value['last_success_at']<=policy['interval_seconds']+600+poll_seconds))
 
 
 def execute(args,parser):

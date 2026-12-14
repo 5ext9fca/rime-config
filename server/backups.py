@@ -91,6 +91,7 @@ def _backups_locked(database, policy, *, settings_path, now=None, force=False):
             if time.monotonic()>deadline:raise TimeoutError('Backup exceeded time budget')
         with closing(sqlite3.connect(database)) as source, closing(sqlite3.connect(temp)) as dest:
             source.backup(dest,pages=256,progress=progress)
+            dest.execute("DELETE FROM maintenance WHERE key='backup-running'");dest.commit()
             if dest.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('Backup integrity failure')
         if (settings_path.read_bytes()!=settings_data or scope_path.read_bytes()!=scope_data):
             raise ValueError('Server configuration changed during backup')

@@ -73,6 +73,7 @@ def create_app(settings_path=None):
             if auto_expand and scope['dictionaries']['enabled']:
                 scope['dictionaries']['names'] = sorted(set(scope['dictionaries']['names']) | {r[0] for r in db.execute('SELECT name FROM dictionary_scopes WHERE user=?',(device['user'],))})
             names = set(scope['dictionaries']['names']) if scope['dictionaries']['enabled'] else set()
+            scopes.check(names,max_dictionaries)
             row = db.execute('SELECT revision, payload FROM states WHERE user=?', (device['user'],)).fetchone()
             revision, state = (row[0], json.loads(row[1])) if row else (0, {'configuration': {}, 'dictionaries': {}})
             if patch is not None:
@@ -107,19 +108,23 @@ def create_app(settings_path=None):
                     'configuration': {k: v for k, v in state['configuration'].items() if k in configs},
                     'dictionaries': {owner: {k: v for k, v in values.items() if k in names} for owner, values in state['dictionaries'].items()}}
 
-    def application(environ, start_response):
+    def dispatch(environ):
+        def reply(status,value):return status,value
+        return handle(environ,reply)
+
+    def application(environ,start_response):
         def reply(status, value):
             data = json.dumps(value, ensure_ascii=False).encode()
             statuses = {200: 'OK', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 411: 'Length Required', 413: 'Content Too Large', 415: 'Unsupported Media Type', 429: 'Too Many Requests', 503: 'Service Unavailable'}
             start_response(f'{status} {statuses[status]}', [(HEADER, __version__), ('Content-Type', 'application/json; charset=utf-8'), ('Content-Length', str(len(data))), ('Cache-Control', 'private, no-store'), ('X-Content-Type-Options', 'nosniff')])
             return [data]
+        return reply(*dispatch(environ))
+
+    def handle(environ,reply):
         try:
             route = environ.get('PATH_INFO', '')
             method = environ.get('REQUEST_METHOD', '')
             if route == '/healthz' and method == 'GET':
-                from client.maintenance.logs import clean
-
-                clean(db_path.parent / "logs", {"enabled": True, "retention_days": 30})
                 with closing(sqlite3.connect(db_path)) as db, db:
                     db.execute("SELECT 1 FROM states LIMIT 1")
                 return reply(200, {"status": "ok", **INFO})
@@ -164,7 +169,7 @@ def create_app(settings_path=None):
             else:
                 auth = environ.get("HTTP_AUTHORIZATION", "")
                 with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
-                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("BEGIN")
                     identity, auth_kind = credentials.authenticate(
                         db,
                         users,
