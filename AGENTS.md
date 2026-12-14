@@ -1,6 +1,8 @@
 # 项目说明
 
-本项目负责 Rime 短语和自动学习词典同步、第三方词典刷新及原生部署。个人补丁、方案、Lua 和语法配置交由 chezmoi 管理。
+客户端由 uv tool 安装为 `rime-sync`，开发用 `uv run rime-sync`。用户配置根目录默认 `~/.config/rime-sync`，短语源为其下 `config/custom_phrase.txt`。包内模板只读。旧设备用 `rime-sync migrate --from` 迁移，保留状态、凭据和备份。服务端运维入口为 `python -m server devices` 和 `python -m server backup`。
+
+本项目负责 Rime 短语和自动学习词典同步、第三方完整资源升级及原生部署。个人补丁、个人 Lua 和语法配置交由 chezmoi 管理。
 
 ## 客户端最终职责
 
@@ -22,13 +24,13 @@
 
 - `paths.json` 声明各平台首次发现的候选路径与标记文件；`paths.local.json` 私有记忆已选目录，不依赖设备令牌初始化。
 - 优先级为显式 `--target`、平台路径记忆、设备配置 target、自动发现。首次发现多个目录必须显式选择；已记忆目录失效时停止，不自动创建或切换。
-- `--discover-target` 仅查找并记忆；`--rediscover-target` 忽略旧记忆重新搜索。`--dry-run` 不写记忆。记忆文件不入 Git，不放入配置源或实际目录。
+- `target discover` 仅查找并记忆；`target rediscover` 忽略旧记忆重新搜索。`--dry-run` 不写记忆。记忆文件不入 Git，不放入配置源或实际目录。
 
 ## 配置管理
 
 - `sync-manifest.json` v1 的 `configuration.enabled/files` 仅允许 custom_phrase.txt，`dictionaries.enabled/names` 控制个人词典。两端每轮限制范围。其他配置只按 automation.json 的 deployment.watch_files 观察目标指纹，不由服务写入、删除或回传。
-- 第三方词典刷新由项目根目录 `third-party.json` 决定开关、GitHub 上游、文件清单、周期及重试策略；默认雾凇拼音 `iDvel/rime-ice`。每次锁定同一提交，按 Git blob 哈希校验全部下载，再备份并应用。
-- 第三方词典刷新使用独立的上游与文件清单，不复用个人配置同步清单，不向个人数据服务端回传第三方资源。第三方方案、Lua、OpenCC 和模型的安装升级不因词典刷新而自动扩大范围。
+- 第三方词典刷新由用户配置目录 `third-party.json` 决定开关、GitHub 上游、文件清单、周期及重试策略；默认雾凇拼音 `iDvel/rime-ice`。每次锁定同一提交，按 Git blob 哈希校验全部下载，再备份并应用。
+- 第三方词典刷新使用独立的上游与文件清单，不复用个人配置同步清单，不向个人数据服务端回传第三方资源。v2 明确管理基础方案、Lua、OpenCC 和万象 LTS 模型，未知差异先检查再确认，部署失败回滚。
 - 缩小清单范围或禁用某类同步时保留已有目标文件与快照；不得因范围变更删除个人数据或第三方资源。
 
 - 不将个人配置、短语及用户目录纳入本仓库。第三方资源和程序策略单独维护。
@@ -40,10 +42,10 @@
 ## 公网服务端
 
 - 参考 `~/clash-config/server`：Compose 加入公共 Caddy 外部网络，默认 `caddy-public`，别名 `rime-sync`；不发布应用端口到宿主机，不创建第二套公网入口。
-- `server/settings.json`（不入 Git）配置设备令牌、用户及设备 ID、SQLite 路径和大小限制；每个令牌只写自己的设备词典，用户数据隔离。短语按用户共享，更新以 SQLite 事务校验基线版本。
-- 仓库只跟踪默认禁用的 `remote.json.example`；首次复制为 Git 忽略的 `remote.json`，控制客户端 HTTPS 地址、周期和重试。本机 `remote.json` 不进入 Docker 构建上下文。`--init` 将本机安装 ID、设备令牌及目标路径保存在项目内的私有 `device.local.json`（0600、Git 忽略、Docker 排除），运行时自动读取。令牌不得写入 URL、日志或提交到 Git。客户端与服务端均按同步清单限制范围。
-- 初始化只读取 Rime 的 installation_id，不改写安装文件、不注册服务端设备、不自动联网。令牌隐藏输入或通过 `--token-stdin` 提供；设备配置不得位于 `config/` 内。
-- 客户端在 `config/custom_phrase.txt` 与远端之间进行三方比较；冲突保存双方内容，禁止自动选边。显式解决使用 `--resolve-conflicts`。删除用持久化 null 标记，缩小范围不等于删除。
+- `server/settings.json`（不入 Git）配置用户列表、SQLite 路径和大小限制，SQLite 管理设备及注册摘要、轮换记录；每个令牌只写自己的设备词典，用户数据隔离。短语按用户共享，更新以 SQLite 事务校验基线版本。
+- 仓库只跟踪默认禁用的 `remote.json.example`；首次由 init 创建或复制为 Git 忽略的 `remote.json`，控制客户端 HTTPS 地址、周期和重试。本机 `remote.json` 不进入 Docker 构建上下文。`init` 将本机安装 ID、设备令牌及目标路径保存在用户配置目录中的私有 `device.local.json`（0600、Git 忽略、Docker 排除），运行时自动读取。令牌不得写入 URL、日志或提交到 Git。客户端与服务端均按同步清单限制范围。
+- init 读取真实 installation_id 和 HTTPS 地址，使用统一注册令牌联网自动注册，启用连接并只保存独立设备令牌，不改写安装文件。令牌隐藏输入或通过 `--token-stdin` 提供；设备配置不得位于 `config/` 内。
+- 客户端在 `config/custom_phrase.txt` 与远端之间进行三方比较；冲突保存双方内容，禁止自动选边。显式解决使用 `sync --resolve`。删除用持久化 null 标记，缩小范围不等于删除。
 - 基线、待确认提交及备份保留在私有状态目录；上传重试必须处理响应丢失，不能因 CAS 失败覆盖其他设备修改。修改 bind mount 的配置后重建容器使其读取新文件。
 
 ## 个人词典云同步
@@ -51,7 +53,7 @@
 - 自动学习数据使用 Rime 原生 `<sync_dir>/<installation_id>/*.userdb.txt` 快照交换，由 Rime 合并词条及词频，不适用配置的单向覆盖语义。每台设备只发布自己的快照，设备 ID 必须唯一。
 - Windows 和 Unix 均采用平台原生全量同步语义。启用全量入口时，`dictionaries.names` 必须包含本机用户数据库及原生同步目录中的全部个人词典；每轮自动补入新名称，只增不减，禁用时不强制启用，dry-run 不写清单。服务端范围不足时停止，不能先执行全量原生同步再静默遗漏上传。
 - Windows 使用 `--weasel-deployer` 调用一次原生 `/sync`，等待进程结束、原生任务日志确认成功并探测输入服务恢复。Unix 使用 `--native-sync-all-command`，包装器调用平台原生全量入口并等待真实完成，按约定写入本轮完成凭据；仅发出异步请求不算成功。`/sync` 的附带配置备份不纳入个人配置或第三方回传范围。
-- 原生维护不得绑定到每次云同步轮询。`native-sync.json` 独立控制最小间隔、失败重试、空闲阈值及兜底导出间隔（默认 900/900/30/3600 秒）。持久化限频，重启与 `--sync-now` 不绕过；等待合并须记录 deferred，不能当作导入成功。Windows 使用会话键鼠空闲检测；Unix 包装器须按传入阈值判断空闲，未调用原生入口时可返回 deferred。上次原生失败或中断后的输出，重新验证成功前不发布。
+- 原生维护不得绑定到每次云同步轮询。`native-sync.json` 独立控制最小间隔、失败重试、空闲阈值及兜底导出间隔（默认 900/900/30/3600 秒）。持久化限频，重启与 `sync` 不绕过；等待合并须记录 deferred，不能当作导入成功。Windows 使用会话键鼠空闲检测；Unix 包装器须按传入阈值判断空闲，未调用原生入口时可返回 deferred。上次原生失败或中断后的输出，重新验证成功前不发布。
 - 内置全量入口支持清单内远端独有词典首次落地：隔离目录原生合并并校验，关闭后以不覆盖的原子移动发布，再执行正常全量原生同步。不得直接复制或覆盖活动数据库；失败禁止上传，已有库不重复初始化。
 - 旧 `--native-sync-command` 保留兼容，仍须含 `{dictionary}` 并只处理指定词典，不得把全量 `/sync` 伪装成逐词典命令。新部署使用全量入口。
 - 私有词典交换目录通过 `--dictionary-store` 指定；不纳入 Git。无原生同步钩子时需在输入法中触发“同步用户资料”，不能将快照复制成功描述为数据库合并完成。
@@ -65,7 +67,7 @@
 
 ## 系统服务
 
-- `--service` 管理当前用户的 systemd（Ubuntu）、launchd（macOS）服务或 Windows 当前用户计划任务。保留绝对路径与明确允许的持续参数，不把令牌或一次性冲突选边写入服务定义。安装前做离线预检查，失败保留或恢复原定义；不覆盖无安装器标记的手写服务。
+- `service` 管理当前用户的 systemd（Ubuntu）、launchd（macOS）服务或 Windows 当前用户计划任务。保留绝对路径与明确允许的持续参数，不把令牌或一次性冲突选边写入服务定义。安装前做离线预检查，失败保留或恢复原定义；不覆盖无安装器标记的手写服务。
 - 查询及卸载不依赖实际目录、身份或同步配置可用。预览不得写文件或调用服务管理器。Windows 原生分支显式安装当前用户登录任务，不注册 SCM 服务、不自动提权；原子写入文件使用受保护 DACL。WSL 已移除支持，不实现异机备份。
 
 ## 开发与验证

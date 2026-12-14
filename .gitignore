@@ -32,3 +32,6 @@ server/.env
 /config/fcitx5/input.json
 /config/fcitx5.yaml
 /config/fcitx5.custom.yaml
+
+.venv/
+dist/

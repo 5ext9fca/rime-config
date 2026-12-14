@@ -34,14 +34,15 @@ def execute_platform(platform,target,policy,session,idle_provider=None):
 
 
 def fingerprint(target,names):
+    from client.providers.resources import sha
     values=[]
     for name in sorted(set(names)):
-        p=safe_path(target,name)
-        values.append([name,hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None])
+        p=safe_path(target,name,resource=True)
+        values.append([name,sha(p)])
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
-def deploy(target,names,state,policy,executor,dry_run=False,now=None,force=False):
+def deploy(target,names,state,policy,executor,dry_run=False,now=None,force=False,transaction=False):
     if not policy['enabled'] or not names:return 'disabled'
     target=Path(target);state=Path(state);safe_path(state)
     value=fingerprint(target,names)
@@ -51,11 +52,11 @@ def deploy(target,names,state,policy,executor,dry_run=False,now=None,force=False
         lock_exclusive(lock)
         path=safe_path(state,'deployment.json');record=json.loads(path.read_text()) if path.exists() else {}
         if record.get('target',str(target))!=str(target):raise ValueError('Deployment state target mismatch')
-        if not force and record.get('fingerprint')==value and record.get('status')=='success':return 'unchanged'
+        if not (force or transaction) and record.get('fingerprint')==value and record.get('status')=='success':return 'unchanged'
         now=time.time() if now is None else now
         # Retry backoff belongs to unfinished work, not a successful deployment
         # followed by a new configuration change.
-        if not force and record.get('status')!='success' and now<record.get('retry_at',0):return 'deferred'
+        if not (force or transaction) and record.get('status')!='success' and now<record.get('retry_at',0):return 'deferred'
         session=state/'runs'/uuid.uuid4().hex;session.mkdir(parents=True,mode=0o700)
         record={'target':str(target),'status':'running','retry_at':now+policy['retry_seconds'],'session':session.name,'requested_fingerprint':value}
         atomic_write(path,json.dumps(record).encode())

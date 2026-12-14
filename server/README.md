@@ -10,16 +10,11 @@
 
 ```bash
 cd server
-cp settings.example.json settings.json
-cp .env.example .env
-python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+test -e settings.json || cp settings.example.json settings.json
+test -e .env || cp .env.example .env
 ```
 
-将生成的随机令牌填入 `settings.json`，为每台设备配置独立条目：
-
-- `user`：同一用户的所有设备使用相同值，不同用户数据完全分开。
-- `device`：该设备 Rime `installation.yaml` 的 `installation_id`，也与客户端私有配置中的 `installation_id` 一致。同一用户内不能重复设备 ID。
-- `token`：至少 32 字符的独立随机令牌；示例占位符被拒绝。令牌通过 Authorization 请求头传送，不放在 URL。
+新部署在 settings.json 的 users 中填写用户 ID 列表。已有部署先执行下文迁移，保留旧设置直至迁移成功。
 
 数据库及清单路径使用示例中的容器路径。客户端和服务端均读取各自的 `sync-manifest.json`；客户端请求的有效范围必须是服务端允许范围的子集。修改静态范围后同步两端清单并重建容器；动态词典扩展见下文。
 
@@ -62,13 +57,28 @@ handle /rime/* {
 
 ## 客户端连接
 
-部署后，在每台客户端将 `remote.json.example` 复制为 Git 忽略的 `remote.json`（保留已有本机文件），配置后执行 `python3 rime.py --init`，输入对应设备令牌。安装 ID 必须与服务端设备条目一致。具体步骤见 [启用多设备云同步](../README.md#3-启用多设备云同步)，冲突处理见 [用户指南](../README.md#处理配置冲突)。
+启动后在可信终端执行下列命令。示例用户为 hx。rotate 首次生成或更换统一注册令牌，明文仅显示一次，请存入密码管理器，避免终端录屏和日志。
+
+```bash
+docker compose exec app python -m server devices rotate hx
+docker compose exec app python -m server devices list hx
+```
+
+新设备按[用户指南](../README.md#3-启用多设备云同步)执行 init。注册令牌泄露时立即 rotate 并检查设备，使用 `docker compose exec app python -m server devices revoke hx DEVICE_ID` 撤销异常设备。撤销保留历史数据和 ID，核对后仅在确需复用该 ID 时运行同一命令将 revoke 改为 release。轮换注册令牌不影响既有设备。删除 users 成员会暂停其访问，永久撤销请先 revoke。
 
 ## 设备、令牌与范围维护
 
-设备由维护者手动注册，没有自动注册接口。新增设备使用其自己的 Rime installation_id 和独立令牌；迁移时先确认旧设备身份，撤销旧注册后验证旧令牌返回 401，保留历史快照及其他设备。撤销权限不会擦除已下载数据。
+### 一次性迁移
 
-客户端通过 `POST /rime/v1/token/refresh` 轮换令牌。`settings.json` 的初始令牌作为注册根，日常有效令牌哈希保存在 SQLite；删除设备或更换初始令牌会使其派生身份失效。不要用初始令牌覆盖客户端已轮换的私有令牌。宽限与响应丢失恢复约定见 [令牌轮换](../PROJECT.md#令牌轮换与动态词典范围)。
+在 server 目录保留旧 settings.json、旧版本号和原数据卷，停止旧进程后操作。
+
+```bash
+docker compose stop app backup
+docker compose build app
+docker compose run --rm --no-deps app python -m server devices migrate
+```
+
+工具先生成包含设置、范围和 SQLite 的本地备份，随后事务导入旧 devices 清单，保留有效的轮换状态，撤销清单外身份。重复执行不重复导入。用输出的 users 字段替换 settings.json 中的 devices，保留其他字段和权限。执行 `docker compose up -d --force-recreate app backup`，检查健康及旧设备同步，按需为各用户生成注册令牌。失败时停止两个容器，按[人工恢复](#人工恢复)恢复迁移前整套备份和旧版本，禁止直接用旧镜像写新库。
 
 `settings.json` 支持以下策略；旧配置未声明时，动态扩展与自动备份默认关闭：
 
@@ -89,7 +99,7 @@ handle /rime/* {
 
 v1 的 `configuration` 仅授权 `custom_phrase.txt`。旧清单中的其他文件不会下发，非短语写入返回 403。SQLite 中的旧配置保留。先升级客户端并备份生产数据，再更新清单和镜像，重建 app 和 backup。仍声明普通配置的旧客户端会因范围不匹配而停止同步。
 
-修改设备、初始令牌、静态清单或策略前先生成完整备份并另存待修改文件；修改后执行：
+修改用户、静态清单或策略前先生成完整备份并另存待修改文件；修改后执行：
 
 ```bash
 docker compose config --quiet
@@ -101,17 +111,19 @@ docker compose ps
 
 ## 维护与备份
 
+Compose 使用 `python -m server backup watch` 调度，单次检查用 `python -m server backup run`。watch 和 health 支持 --poll-seconds，默认 60 秒。所有运维子命令均可在末尾指定 --settings。升级时同时重建 app 和 backup，旧模块命令已移除。
+
 `backup` 容器独立运行、无网络，与应用共用 `/data` 卷，每 60 秒检查策略；启用时默认每天备份。HTTP 请求和应用健康检查不触发备份。停用时设置 `backups.enabled=false` 并重建两容器，已有备份保留。
 
 ```bash
 # 手动生成额外完整备份，仍遵守并发锁和保留策略
-docker compose exec backup python -m server.backup_worker --once --force
+docker compose exec backup python -m server backup run --force
 # 检查备份进程心跳；退出码 0 表示健康
-docker compose exec backup python -m server.backup_worker --health
+docker compose exec backup python -m server backup health
 docker compose logs --tail=20 backup
 ```
 
-备份位于 `/data/backups/`。每套由 `auto-<编号>.sqlite3`、`.settings.json`、`.scope.json`、最后发布的 `.manifest.json` 组成。SQLite backup API 保证数据库副本一致性，完整性检查通过后发布；完成清单记录成员 SHA-256。设置含初始令牌，数据库含个人数据及轮换凭据哈希，文件权限均为 0600，不能公开或提交 Git。
+备份位于 `/data/backups/`。每套由 `auto-<编号>.sqlite3`、`.settings.json`、`.scope.json`、最后发布的 `.manifest.json` 组成。SQLite backup API 保证数据库副本一致性，完整性检查通过后发布；完成清单记录成员 SHA-256。旧版设置含初始令牌，数据库含个人数据及轮换凭据哈希，文件权限均为 0600，不能公开或提交 Git。
 
 只清理完成且成员哈希正确的套件，默认超过 30 天且不在最新 7 套内才删除。手工/升级备份、旧单文件备份及不完整或损坏套件保留。`/data/backup-worker.json` 记录检查及成功时间；中断租约最多 10 分钟后到期重试。备份失败不删除旧套件，不代表 HTTP 服务必然故障。
 

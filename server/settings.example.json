@@ -3,13 +3,6 @@
   "scope": "/config/sync-manifest.json",
   "max_request_bytes": 16777216,
   "max_state_bytes": 67108864,
-  "devices": [
-    {
-      "user": "hx",
-      "device": "09ad77e5-8a8d-45b8-97f3-b2893bd56e5b",
-      "token": "REPLACE_WITH_A_RANDOM_DEVICE_TOKEN"
-    }
-  ],
   "auto_expand_dictionaries": true,
   "max_dictionaries": 128,
   "backups": {
@@ -17,5 +10,8 @@
     "interval_seconds": 86400,
     "retention_days": 30,
     "keep_minimum": 7
-  }
+  },
+  "users": [
+    "hx"
+  ]
 }

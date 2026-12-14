@@ -62,10 +62,10 @@ class DeployNowTests(unittest.TestCase):
 
     def test_cli_rejects_recurring_and_sync_combinations(self):
         for flags in (['--watch'], ['--service','install'], ['--sync-now'], ['--native-sync-builtin'], ['--plan-json']):
-            with self.subTest(flags=flags), patch.object(sys, 'argv', ['rime.py','--deploy-now',*flags]), \
+            with self.subTest(flags=flags), patch.object(sys, 'argv', ['rime-sync','deploy',*flags]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parse_args()
-        with patch.object(sys, 'argv', ['rime.py','--deploy-now','--dry-run']):
+        with patch.object(sys, 'argv', ['rime-sync','deploy','--dry-run']):
             self.assertTrue(parse_args().dry_run)
 
     def test_manual_idle_override_is_scoped_to_deployment(self):

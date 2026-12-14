@@ -21,20 +21,19 @@ def manage_windows(action, args, script, target=None):
     from client.services.service import command, run
     payload = {'operation': action}
     if action == 'install':
-        argv = command(args, script, target)
+        argv = command(args, script, target,runner=True)
         pythonw = Path(argv[0]).with_name('pythonw.exe')
         if not pythonw.is_file():
             raise ValueError('后台运行需要当前 Python 安装中的 pythonw.exe')
-        runner = Path(__file__).with_name('windows_runner.py').resolve()
         payload.update(executable=str(pythonw),
-                       arguments=subprocess.list2cmdline(['-u', str(runner), *argv[2:]]),
-                       directory=str(script.parent))
+                       arguments=subprocess.list2cmdline(argv[1:]),
+                       directory=str(script))
     if args.dry_run:
         print('Windows 当前用户计划任务预览（登录启动，每分钟恢复检查，已有实例不重复启动）:')
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
     if action == 'install':
-        preview = argv[:3] + argv[4:] + ['--dry-run']
+        preview = command(args,script,target,preview=True)
         result = run(preview, check=False)
         if result.returncode:
             raise ValueError('客户端预检查失败: ' + (result.stderr or result.stdout).strip())

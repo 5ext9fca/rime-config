@@ -35,7 +35,7 @@ class PlanTests(unittest.TestCase):
             self.assertNotIn('new',plans.dumps(files))  # contents never enter a plan
 
     def test_unknown_contracts_rejected_before_dispatch(self):
-        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V5}
+        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V6}
         cases=[]
         for field,value in [('version',2),('version',True),('kind','unknown'),('platform','unknown'),('platform','wsl')]:
             plan=self.workflow();plan[field]=value;cases.append(plan)
@@ -47,7 +47,7 @@ class PlanTests(unittest.TestCase):
         for handler in handlers.values():handler.assert_not_called()
 
     def test_dependency_failure_does_not_block_independent_refresh(self):
-        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V5}
+        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V6}
         handlers['remote-sync'].return_value={'status':'failed','reason':'network'}
         result=plans.execute_workflow(self.workflow(),handlers)
         handlers['phrase-apply'].assert_not_called()
@@ -57,7 +57,7 @@ class PlanTests(unittest.TestCase):
 
     def test_report_marks_aborted_run_instead_of_old_success(self):
         published=[]
-        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V5}
+        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V6}
         handlers['phrase-apply'].side_effect=OSError('simulated')
         with self.assertRaises(OSError):plans.execute_workflow(self.workflow(),handlers,publish=lambda r:published.append(copy.deepcopy(r)))
         self.assertEqual(published[0]['steps'][0]['status'],'pending')
@@ -102,7 +102,7 @@ class PlanTests(unittest.TestCase):
             manifest.write_text(json.dumps({'version':1,'configuration':{'enabled':True,'files':['custom_phrase.txt']},
                                             'dictionaries':{'enabled':True,'names':['old']}}))
             (target/'new.userdb').mkdir()
-            cmd=[sys.executable,str(ROOT/'rime.py'),'--plan-json','--target',str(target),
+            cmd=[sys.executable,'-m','client','plan','--json','--config-dir',str(root/'profile'),'--target',str(target),
                  '--device-config',str(identity),'--remote-config',str(remote),'--sync-config',str(manifest),
                  '--paths-state',str(root/'paths.local.json'),'--state-dir',str(root/'state'),
                  '--native-sync-all-command',json.dumps([sys.executable,'-c','raise SystemExit(99)'])]

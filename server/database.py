@@ -5,3 +5,6 @@ def initialize(db):
     db.execute('CREATE TABLE IF NOT EXISTS maintenance (key TEXT PRIMARY KEY, timestamp REAL)')
 
 
+    db.execute('CREATE TABLE IF NOT EXISTS enrollment (user TEXT PRIMARY KEY, hash TEXT UNIQUE)')
+    db.execute('CREATE TABLE IF NOT EXISTS reserved_tokens (hash TEXT PRIMARY KEY)')
+    db.execute('CREATE TABLE IF NOT EXISTS registration_limit (minute INTEGER PRIMARY KEY, attempts INTEGER)')

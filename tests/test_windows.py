@@ -34,7 +34,7 @@ class PortableWindowsTests(unittest.TestCase):
             remote=root/'remote.json'
             remote.write_text(json.dumps({'enabled':False,'url':'https://example.test/rime/v1/state',
                 'interval_seconds':60,'retry_seconds':30,'timeout_seconds':5}))
-            command=[sys.executable,str(runner),str(project/'rime.py'),'--dry-run',
+            command=[sys.executable,str(runner),'run','--dry-run','--config-dir',str(root/'profile'),
                 '--target',str(target),'--device-config',str(root/'device.local.json'),
                 '--paths-state',str(root/'paths.local.json'),'--state-dir',str(root/'state'),
                 '--remote-config',str(remote)]
@@ -85,7 +85,7 @@ class PortableWindowsTests(unittest.TestCase):
     def test_service_preview_precheck_and_payload(self):
         args = argparse.Namespace(interval=5, third_party_only=False, dry_run=True,
                                   device_config=Path('device.local.json'))
-        script = Path(__file__).resolve().parents[1]/'rime.py'
+        script = Path(__file__).resolve().parents[1]
         with patch.object(Path, 'is_file', return_value=True), \
                 patch.object(service, 'run') as precheck, \
                 patch.object(windows_service.subprocess, 'run') as manager, \
@@ -104,10 +104,10 @@ class PortableWindowsTests(unittest.TestCase):
             cmd = manager.call_args.args[0]
             decoded = base64.b64decode(cmd[-1]).decode('utf-16-le')
             payload = json.loads(base64.b64decode(decoded.split("FromBase64String('")[1].split("'")[0]))
-            self.assertIn('windows_runner.py', payload['arguments'])
-            self.assertIn('--watch', payload['arguments'])
+            self.assertIn('windows_runner', payload['arguments'])
+            self.assertIn('watch', payload['arguments'])
             self.assertNotIn('--token-stdin', payload['arguments'])
-            self.assertEqual(payload['directory'], str(script.parent))
+            self.assertEqual(payload['directory'], str(script))
 
 
 @unittest.skipUnless(os.name == 'nt', '需要 Windows PowerShell')
@@ -141,22 +141,22 @@ class NativeWindowsTests(unittest.TestCase):
             target = root / '中文 Rime'
             target.mkdir()
             (target / 'installation.yaml').write_text('installation_id: test')
-            script = Path(__file__).resolve().parents[1]/'rime.py'
+            script = Path(__file__).resolve().parents[1]
             remote = root / 'remote.json'
             remote.write_text(json.dumps({'enabled': False, 'url': 'https://example.test/rime/v1/state',
                                           'interval_seconds': 60, 'retry_seconds': 30, 'timeout_seconds': 5}))
-            argv = [str(script), '--target', str(target), '--device-config',
+            argv = ['--config-dir',str(root/'profile'),'--target', str(target), '--device-config',
                     str(root / 'device.local.json'), '--paths-state', str(root / 'paths.local.json'),
                     '--state-dir', str(root / 'state'), '--remote-config', str(remote), '--dry-run']
             before = sorted(str(p.relative_to(root)) for p in root.rglob('*'))
-            result = subprocess.run([sys.executable, *argv, '--service', 'install'],
+            result = subprocess.run([sys.executable,'-m','client','service','install',*argv],
                                     capture_output=True, text=True, encoding='utf-8', timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('pythonw.exe', result.stdout)
             self.assertEqual(before, sorted(str(p.relative_to(root)) for p in root.rglob('*')))
             pythonw = Path(sys.executable).with_name('pythonw.exe')
-            runner = script.parent/'client/platforms/windows/windows_runner.py'
-            result = subprocess.run([str(pythonw), str(runner), *argv],
+            runner = script/'client/platforms/windows/windows_runner.py'
+            result = subprocess.run([str(pythonw), str(runner), 'run',*argv],
                                     env={**os.environ, 'LOCALAPPDATA': tmp}, timeout=30)
             self.assertEqual(result.returncode, 0)
             log = (root / 'rime-config/logs/service.log').read_text(encoding='utf-8')

@@ -10,6 +10,9 @@ import urllib.parse
 from client.transport.remote_errors import RemoteError, RevisionChanged
 def load_remote(path):
     config = json.loads(Path(path).read_text(encoding='utf-8'))
+    return validate_remote(config)
+
+def validate_remote(config):
     required = {'enabled', 'url', 'interval_seconds', 'retry_seconds', 'timeout_seconds'}
     if not isinstance(config, dict) or not required <= set(config) or set(config)-required-{'token_env','token_refresh_seconds','auto_expand_dictionaries'}:
         raise ValueError('Invalid remote.json fields')
@@ -39,7 +42,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def request(config, method, payload=None):
     token = config.get('token') or os.environ.get(config.get('token_env', ''), '')
     if len(token) < 32 or not token.isascii() or any(ord(c) < 33 or ord(c) > 126 for c in token):
-        raise RemoteError('同步令牌未配置或无效，请先运行 --init')
+        raise RemoteError('同步令牌未配置或无效，请先运行 rime-sync init')
     body = None if payload is None else json.dumps(payload).encode()
     req = urllib.request.Request(config['url'], data=body, method=method,
                                  headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json'})

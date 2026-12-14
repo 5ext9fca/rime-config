@@ -6,7 +6,7 @@
 
 ## 能力与验证边界
 
-支持 Windows 原生、macOS 和原生 Linux；不支持 WSL，不实现异机备份、自动新设备注册或恢复向导。已实现短语三方合并、HTTPS 短语及快照交换、内置原生维护、第三方词典刷新和用户后台服务。实现存在不等于任意前端或设备都已通过验证。
+支持 Windows 原生、macOS 和原生 Linux；不支持 WSL，不实现异机备份或恢复向导。已实现短语三方合并、HTTPS 短语及快照交换、内置原生维护、第三方词典刷新和用户后台服务。实现存在不等于任意前端或设备都已通过验证。
 
 | 平台或组件 | 已有验证覆盖 | 不得据此推导的结论 |
 | --- | --- | --- |
@@ -18,11 +18,19 @@
 
 以上边界汇总已有记录，不表示当前机器实时健康，也不表示本次文档整理重新运行了这些验证。新版本更改相关路径时，按[开发与验证](#开发与验证)重新取得对应层次的证据，不沿用旧运行状态。
 
+## 安装、入口和目录迁移
+
+客户端通过 Hatchling 打包，uv tool 安装 rime-sync。开发使用 uv sync、uv run rime-sync、uv build。wheel 只收录 client（含 Windows PowerShell 脚本）和公开策略，源码发行包显式限定路径。用户配置根目录为 ~/.config/rime-sync，短语源为其下 config/custom_phrase.txt。状态根目录仍为 ~/.local/state/rime-config。包内模板只读，运行时不依赖源码目录。
+
+migrate --from 校验安装 ID、目标、远端、原生同步目录及旧源绑定。停旧服务后，持锁复制白名单文件，保留旧副本。state 下 cli-migration 目录备份 manifest.json、remote/baseline.json 和存在的 remote/pending.json。写入 pending.json 迁移记录后更新路径并离线复核，失败撤回本次写入，中断时用相同参数重试，完成后写 completed.json。回退前停止服务，若已发生新同步须核对新旧基线及待上传数据，禁止直接覆盖新进度。
+
+运维统一使用 python -m server devices 和 python -m server backup。客户端、备份进程和 HTTP 服务分别启动。
+
 ## 代码与数据边界
 
 | 位置 | 职责 |
 | --- | --- |
-| `rime.py`、`client/cli.py` | 入口与参数解析；执行交给 application 层 |
+| `rime-sync`、`client/cli.py` | 入口与参数解析；执行交给 application 层 |
 | `client/application/runtime.py`、`workflow.py` | 初始化、周期循环与工作流编排 |
 | `client/core/configuration.py`、`plans.py` | 短语应用、备份与版本化计划契约 |
 | `client/config/paths.py` | 跨平台目录发现与私有路径记忆 |
@@ -51,16 +59,16 @@
 
 ```bash
 # 发现并记住实际 Rime 目录；不联网、不应用文件、不要求令牌
-python3 rime.py --discover-target
+rime-sync target discover
 # 只预览，不写记忆文件
-python3 rime.py --discover-target --dry-run
+rime-sync target discover --dry-run
 # 明确选择并记住一个现有目录
-python3 rime.py --discover-target --target /实际/Rime/目录
+rime-sync target discover --target /实际/Rime/目录
 # 忽略旧记忆及 device.local.json 内旧路径，重新按项目候选路径搜索
-python3 rime.py --discover-target --rediscover-target
+rime-sync target rediscover
 ```
 
-目录选择优先级为：`--target` → 当前平台的路径记忆 → `device.local.json` 的 `target` → `paths.json` 候选路径。正常运行和成功初始化也会记住选择，`--dry-run` 始终不写记忆。此后直接运行 `--watch` 即可复用。显式 `--target` 会成为后续默认目标；使用临时目录验证时可同时指定临时 `--paths-state`。
+目录选择优先级为：`--target` → 当前平台的路径记忆 → `device.local.json` 的 `target` → `paths.json` 候选路径。正常运行和成功初始化也会记住选择，`--dry-run` 始终不写记忆。此后直接运行 `watch` 即可复用。显式 `--target` 会成为后续默认目标；使用临时目录验证时可同时指定临时 `--paths-state`。
 
 `paths.json` 按 `windows`、`macos`、`linux` 配置候选目录列表；旧三平台配置兼容补入 Windows 默认候选。所有候选都必须是展开后的绝对路径，不递归扫描。模板支持 `{home}`、`{xdg_config_home}`、`{xdg_data_home}` 和 `{windows_appdata}`，也支持 `~`；Windows 直接读取 APPDATA。例如：
 
@@ -88,33 +96,12 @@ python3 rime.py --discover-target --rediscover-target
 
 ```bash
 # macOS 通常可直接自动检测
-python3 rime.py --init
+rime-sync init
 # Ubuntu 按实际输入法选择目标目录
-python3 rime.py --init --target ~/.config/fcitx5/rime
+rime-sync init --target ~/.config/fcitx5/rime
 ```
 
-初始化读取目标 `installation.yaml` 的 `installation_id`，以隐藏输入方式接收**已在服务端配置的设备令牌**，保存项目根目录的 `device.local.json`：
-
-```json
-{
-  "version": 1,
-  "installation_id": "本机的 Rime 安装 ID",
-  "token": "服务端为该设备分配的令牌",
-  "target": "/实际/Rime/用户目录"
-}
-```
-
-该文件已通过 `*.local.json` 加入 Git 忽略规则，也不进入 Docker 构建或个人数据同步。初始化以 Unix `0600` 权限或 Windows 受保护 ACL 原子写入，不输出令牌；不会联网验证令牌、自动注册设备、修改 Rime 的安装 ID 或自动开启 `remote.json`。服务端设备配置中的 ID 和令牌必须与此文件一致。
-
-之后运行 `python3 rime.py --watch` 即可自动读取安装 ID、令牌和目标目录，无需重复传 `--device-id` 或设置令牌环境变量。`--target` 可覆盖目标路径并更新独立路径记忆；路径变化后应重启持续服务。身份文件每轮重新读取，令牌轮换可重新运行 `--init`；交互输入留空保留已有令牌。安装 ID 变化时必须提供新设备的令牌。
-
-没有 Rime 安装文件时可以用 `--init --device-id ID --target PATH` 显式提供；若实际文件中存在不同的 ID 则拒绝初始化。非交互环境支持 `--init --token-stdin` 从标准输入读取一行令牌，例如从私有文件重定向：
-
-```bash
-python3 rime.py --init --token-stdin --target /实际/Rime/目录 < /私有路径/device-token
-```
-
-不要把真实令牌写入命令参数。可用 `--device-config /path/to/another.local.json` 选择另一份私有配置；不要把它放入 `config/`。手动指定的 `--device-id` 必须与已加载的身份文件一致。旧 `remote.json` 的 `token_env` 仍兼容，在没有私有文件令牌时读取；私有文件中的令牌优先。
+init 读取真实 installation_id，验证 HTTPS 地址，通过统一注册令牌注册。发送前将随机候选凭据和地址、目标、设备绑定写入私有 *.pending.local.json，失败后使用同一候选重试。确认后原子写入 device.local.json 和 remote.json，再清理候选。仅留存独立设备令牌，Unix 0600 或 Windows 受保护 DACL。重复初始化使用原设备身份验证。离线发现目录仍用 target discover。
 
 ## 短语与词典的范围配置
 
@@ -128,7 +115,7 @@ python3 rime.py --init --token-stdin --target /实际/Rime/目录 < /私有路�
 
 ## 合并、删除与恢复
 
-比较基线、本地和服务端短语。首次两端内容不同或双方分别修改且结果不同时保存冲突副本。检查并手工合并后用 `--resolve-conflicts local` 提交，或用 `--resolve-conflicts remote` 备份后接受远端。用 JSON null 传播删除，不能由远端字段缺失推断删除。服务端按用户版本执行 CAS，竞争或响应丢失后重新拉取。
+比较基线、本地和服务端短语。首次两端内容不同或双方分别修改且结果不同时保存冲突副本。检查并手工合并后用 `sync --resolve local` 提交，或用 `sync --resolve remote` 备份后接受远端。用 JSON null 传播删除，不能由远端字段缺失推断删除。服务端按用户版本执行 CAS，竞争或响应丢失后重新拉取。
 
 升级前私有备份旧源文件和同步状态。旧的普通配置待提交记录会阻止同步，须人工核对后单独归档旧配置部分。保留设备绑定、短语、词典和版本记录。冲突选边只作用于短语。
 
@@ -141,8 +128,9 @@ GET 返回的本设备快照必须与本地、成功基线、待提交快照或�
 
 ## API
 
-全部业务请求使用 `Authorization: Bearer <device-token>`。用户和设备身份由服务端令牌配置决定，不接受请求体伪造身份。
+除注册外的业务请求使用 `Authorization: Bearer <device-token>`。用户和设备身份由服务端令牌配置决定，不接受请求体伪造身份。
 
+- `POST /rime/v1/devices/register` 使用用户注册 Bearer，正文仅 device 和随机 token。成功返回 status=registered、user、device。相同候选幂等，冲突或用户超过 128 个保留 ID 返回 409，全局每分钟超过 60 次返回 429。SQLite enrollment、credentials 和 reserved_tokens 分别保存注册摘要、设备轮换记录和禁用复用的历史摘要。注册维护见[服务端说明](server/README.md#设备令牌与范围维护)。
 - `GET /rime/v1/state`：返回 `revision`、`user`、`device`、服务端 `scope`、`configuration` 和 `dictionaries`。
 - `PATCH /rime/v1/state`：提交 `base_revision`、`configuration` 增量、`dictionaries` 本设备增量。所有更改在一个 SQLite 事务中校验并写入。
 - `configuration` 为空对象或仅含 `custom_phrase.txt`，值为 Base64 编码的 UTF-8 文本或 JSON null。
@@ -167,7 +155,7 @@ GET 返回的本设备快照必须与本地、成功基线、待提交快照或�
 | `dictionaries/backups/` | 被替换的原生词典快照 |
 | `third-party/receipt.json`、`schedule.json`、`backups/` | 上游版本、调度与刷新备份 |
 
-启用远端与 `--dictionary-store` 互斥。远端失败或冲突时跳过该轮短语应用，第三方刷新按独立周期继续处理。`--sync-now` 和显式冲突选边仅作用于首轮。`--dry-run` 不联网、不执行原生命令、不写状态。
+启用远端与 `--dictionary-store` 互斥。远端失败或冲突时跳过该轮短语应用，第三方刷新按独立周期继续处理。`sync` 和显式冲突选边仅作用于首轮。`--dry-run` 不联网、不执行原生命令、不写状态。
 
 服务端由 Gunicorn 托管标准库 WSGI 应用，SQLite WAL 保存每用户版本、短语与各设备快照，以事务检查提交版本。同用户共享短语，每台设备仅能写自己的快照；重复提交相同内容不增加版本。服务端不自行累加词频。
 
@@ -175,43 +163,13 @@ Compose 使用外部 Caddy 网络，容器别名 `rime-sync`、内部端口 8080
 
 镜像只包含客户端/服务端代码及运行依赖，不包含个人配置、词典或私有身份。测试阶段额外复制测试和项目规则文件；构建范围由 `.dockerignore` 限制。
 
-## 第三方词典刷新（雾凇拼音）
+## 第三方资源升级
 
-行为由项目根目录 [`third-party.json`](third-party.json) 决定，持续模式每轮重新读取。默认从 [雾凇拼音官方仓库](https://github.com/iDvel/rime-ice) 的 `main` 刷新 17 个中文、英文、中英混输及拆字词库文件。
+third-party.json 无版本的旧配置只管理词典。v2 使用明确文件清单，按平台选择前端 YAML。雾凇 Git tree 限 256 MiB，锁定提交并核对 Git blob、词典头、方案和关联依赖。模型按 GitHub LTS Release 资产 ID 流式下载，限 1 GiB，要求 SHA-256。摘要证明内容与上游元数据一致，不能保证 Lua 安全。具体操作见[用户指南](README.md#4-第三方资源升级)。
 
-| 配置项 | 默认值 | 含义 |
-| --- | --- | --- |
-| `enabled` | `true` | 总开关；强制刷新也不会绕过禁用设置 |
-| `interval_seconds` | `86400` | 成功检查后的刷新间隔，默认每天一次 |
-| `retry_seconds` | `900` | 失败后重试间隔，默认 15 分钟 |
-| `timeout_seconds` | `30` | 单次网络请求超时秒数 |
-| `max_download_bytes` | `134217728` | 本次词典文件总大小上限，默认 128 MiB |
-| `source.repository` | `iDvel/rime-ice` | GitHub 上游仓库（owner/repo） |
-| `source.ref` | `main` | 分支、标签或完整提交 SHA |
-| `source.files` | 显式文件清单 | 上游相对路径，同时也是实际 Rime 目录内的目标路径 |
+工作流 v6 在第三方阶段检查、暂存并处理接管。review 和 approved 绑定版本、目标、策略及文件前后指纹。cold_word_drop 的 *_words.lua 仅缺失时初始化。上游变更需维护本地清单。观察文件、个人补丁、短语、运行数据始终排除，清单缩小不删除文件。
 
-首次运行立即刷新，后续按持久化计划执行；项目配置变化会立即触发新的检查。仅支持 GitHub 公共仓库，经 HTTPS 下载；沿用 Python 的标准代理环境变量及系统证书校验。API 限流、断网或下载失败进入重试，不要求 Git 或第三方 Python 包。
-
-```bash
-# 查看计划；不联网、不创建状态、不写目标
-python3 rime.py --third-party-only --dry-run
-# 立即刷新，不等待下次周期（仍遵守 enabled）
-python3 rime.py --third-party-only --refresh-third-party
-# 正常后台运行时，自动按项目配置周期刷新
-python3 rime.py --watch
-# 可指定另一份项目配置
-python3 rime.py --third-party-only --third-party-config /path/to/third-party.json
-```
-
-以上命令同样支持 `--target`、`--state-dir`；Ubuntu 的目标目录有歧义时必须指定。`--refresh-third-party` 在持续模式下仅强制首轮，之后恢复配置周期。单次正常执行未到周期时跳过刷新。
-
-刷新先将分支/标签解析为具体提交，从该提交的 Git tree 读取清单、文件大小及 blob SHA，再下载同一提交下的全部指定文件。检查大小、Git blob 哈希、UTF-8 文本及基本词典头格式后，在状态目录暂存；全部成功后才写目标。哈希用来验证与该上游提交的一致性，不等同于发布者签名；词典头检查也不代替 Rime 部署验证。
-
-覆盖前备份旧文件，目标文件逐个原子替换，捕获到文件应用失败时回滚已完成项。记录位于 `<state-dir>/third-party/`：`receipt.json` 保存成功提交与文件 SHA-256，`schedule.json` 保存下次尝试时间，`backups/` 保存旧文件和操作记录。内容相同不会重复覆盖或备份。没有整目录替换、没有删除传播；从刷新清单移除文件表示停止管理，保留目标副本。断电或强制终止不保证整批回滚；备份和记录保留，可检查后强制刷新以重新应用完整版本。
-
-清单只允许 `.dict.yaml` 和词典 `.txt`，拒绝与部署观察路径重叠、个人短语、用户数据库、符号链接及越界路径。默认不刷新 `rime_ice.dict.yaml`、`melt_eng.dict.yaml` 入口文件，以保留其中可能存在的个人 `import_tables`；也不刷新 `.schema.yaml`、Lua、OpenCC 和语言模型。请先在客户端安装完整雾凇方案，并自行维护词典入口与上游的兼容性。第三方词典直接应用到实际目录，不回写 `config/`，不进入个人数据服务端同步。
-
-刷新后必须重新部署才能加载新词典。启用自动部署时，由独立部署阶段按资源指纹、空闲条件和完成凭据执行；禁用时需用户手动部署。下载或哈希校验成功不能代替部署成功。
+在 third-party 状态目录保存 cache、schedule.json、backups 和 transaction.json。空闲并持有维护锁后复核资源，逐文件备份替换，部署成功且指纹一致才写 receipt.json。失败恢复原文件并重新部署，未完成事务优先恢复，遇到并发修改停止。部署阶段复用成功指纹。更新未启用或尚未到期时保留原资源。
 
 ## 自动学习个人词典
 
@@ -224,7 +182,7 @@ python3 rime.py --third-party-only --third-party-config /path/to/third-party.jso
 3. 指定私有交换目录和本机 ID，运行服务：
 
 ```bash
-python3 rime.py --watch --interval 10 \
+rime-sync watch --interval 10 \
   --target /实际/Rime/目录 \
   --device-id 本机安装ID \
   --dictionary-store /path/to/private-rime-dictionaries
@@ -240,7 +198,7 @@ python3 rime.py --watch --interval 10 \
 
 词典快照在覆盖前备份至状态目录下 `dictionaries/backups/`，写入采用原子替换。交换不作整批回滚，失败可重试，已完成文件保持有效；不会删除快照或清空词条。服务锁仅协调本程序，不能锁住 Rime 或云盘；应等待原生同步完成后交换。修改中的快照会报错，请重试。所有快照和备份均含个人数据，使用私有存储。
 
-按 [用户指南](README.md#5-后台运行) 执行 `--service install` 时传入同样的原生参数，即可启用后台合并与交换。内置入口与自定义包装器的验证范围必须分别记录，不能把独立 dict-manager 验收脚本当作生产同步包装器。
+按 [用户指南](README.md#5-后台运行) 执行 `service install` 时传入同样的原生参数，即可启用后台合并与交换。内置入口与自定义包装器的验证范围必须分别记录，不能把独立 dict-manager 验收脚本当作生产同步包装器。
 
 ## 原生全量同步
 
@@ -250,7 +208,7 @@ Windows 与 Unix 使用平台原生全量同步语义。新部署可用 `--nativ
 
 原生维护不得绑定每轮云同步。由根目录 `native-sync.json` 控制，默认最小维护间隔 900 秒、失败重试间隔 900 秒、空闲阈值 30 秒、兜底导出间隔 3600 秒，每轮重新读取。
 
-- `native-all/schedule.json` 在原生调用前持久化尝试时间和输出隔离标记，成功后保存完成时间及变化指纹。进程重启、云同步失败重试和 `--sync-now` 都不清除限频。旧状态从 `latest.json` 的完成时间迁移，不因升级立即追加维护。
+- `native-all/schedule.json` 在原生调用前持久化尝试时间和输出隔离标记，成功后保存完成时间及变化指纹。进程重启、云同步失败重试和 `sync` 都不清除限频。旧状态从 `latest.json` 的完成时间迁移，不因升级立即追加维护。
 - 指纹包含活跃数据库文件的路径、大小、修改时间以及各设备快照的内容哈希；不读取或复制活动数据库。没变化则跳过。输入法可能尚有内存中的学习数据，因此一小时到期后仍安排导出，但不会绕过最小间隔或空闲门槛。
 - Windows 使用 `GetLastInputInfo` 检查当前会话键鼠空闲时间。30 秒是输入活动门槛，不是对应用未提交预编辑内容的检测。Unix 内置入口使用平台 IdleProvider，自定义包装器按传入阈值判断会话空闲；不假定跨桌面通用 API。
 - 接收的新快照保存在原生同步目录，变化指纹一直保留待处理信号，直到成功原生处理后更新。等待期间短语同步及既有安全快照传输继续。原生调用失败当轮停止提交；随后限频等待的云轮次可处理短语，但不发布失败/中断留下的词典输出。
@@ -301,7 +259,7 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 
 ## 令牌轮换与动态词典范围
 
-- `POST /rime/v1/token/refresh` 接收客户端生成的随机令牌；SQLite `credentials` 保存注册初始令牌哈希、当前/前一令牌哈希和 24 小时宽限截止时间。注册配置继续决定有效设备，删除设备或改变初始令牌立即使旧派生身份失效（设置修改需重建容器）。旧令牌过期后不能读写数据，只能携带相同新令牌重试已完成的轮换；旧令牌不能再派生另一令牌。宽限期间拒绝再次轮换，避免丢失响应的客户端被连续轮换锁死。
+- `POST /rime/v1/token/refresh` 接收客户端生成的随机令牌；SQLite `credentials` 保存注册初始令牌哈希、当前/前一令牌哈希和 24 小时宽限截止时间。本地 revoke 撤销当前和前一令牌。旧令牌过期后不能读写数据，只能携带相同新令牌重试已完成的轮换；旧令牌不能再派生另一令牌。宽限期间拒绝再次轮换，避免丢失响应的客户端被连续轮换锁死。
 - 客户端 `token/rotation.json` 在请求前保存候选令牌，以文件锁串行化，服务确认后原子更新私有身份，再清除候选并记录完成时间。响应丢失、身份写入中断均可恢复；候选文件同样按私有凭据保护，不入 Git 或日志。首次启用会轮换一次，随后默认每 30 天。
 - `POST /rime/v1/scope/dictionaries` 仅允许认证设备为自身用户追加个人词典名称，验证路径、大小写碰撞及数量上限。服务端 `auto_expand_dictionaries` 默认兼容旧配置为 false，示例开启，部署值以私有设置为准；`max_dictionaries` 默认 128。增量存入 `dictionary_scopes`，GET 返回静态范围与本用户增量的并集；禁用词典时拒绝扩展。客户端扩展成功后重新 GET 校验，再执行原生处理和上传。不会扩展配置文件清单或第三方资源权限。
 
@@ -319,7 +277,7 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 
 ## 自动系统服务注册
 
-入口为 `rime.py --service install|uninstall|status`，实现集中在 `client/services/service.py`。操作用户级服务，不申请系统管理员权限。Windows 原生走当前用户计划任务分支；Ubuntu 走 Linux systemd 分支；macOS 走 launchd 分支。
+入口为 `rime-sync service install|uninstall|status`，实现集中在 `client/services/service.py`。操作用户级服务，不申请系统管理员权限。Windows 原生走当前用户计划任务分支；Ubuntu 走 Linux systemd 分支；macOS 走 launchd 分支。
 
 - Windows：`client/platforms/windows/windows_service.py` 将 JSON 载荷编码后交给 `windows_service.ps1`，通过 ScheduledTasks 注册 `rime-config-<当前用户 SID>`。Interactive 登录类型、Limited 权限、该用户登录触发，无需密码或令牌进入任务定义。采用 IgnoreNew、无执行时限、电池供电继续运行、失败每分钟重试（最多 999 次），并增加每分钟重复触发器，补偿实机中 RestartOnFailure 未触发的情况；运行中忽略新触发。原生 `pythonw.exe` 直接运行 `windows_runner.py`，在同一任务进程运行客户端并捕获 UTF-8 日志，停止任务即停止客户端。安装先离线预检查，更新前导出旧 XML；失败恢复旧定义与原运行状态，新安装失败删除新任务；无管理标记的任务拒绝覆盖及卸载。查询和卸载不依赖项目同步配置。预览不访问任务计划程序。
 - Windows 日志为 `%LOCALAPPDATA%\rime-config\logs\service.log`；启动时若超过 10 MiB 保留一个 `.1` 文件，运行中不轮转。计划任务是登录会话内的自动运行机制，不是 SCM 系统服务，用户未登录时不运行。安装成功不等于同步已成功。
@@ -328,9 +286,9 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 - 原子替换的临时文件在写入数据前设置 Windows 受保护 DACL（所有者、SYSTEM、管理员），失败停止写入；Unix 保持 mkstemp 的 0600。Windows `chmod(0600)` 本身不提供等价 ACL 安全性。备份目录等应存放在用户私有目录，未对已有文件做全目录 ACL 迁移。
 - systemd：服务名 `rime-config.service`，写入 `$XDG_CONFIG_HOME/systemd/user/`（默认 `~/.config/systemd/user/`）。执行 daemon-reload、enable 和 restart。采用 `Restart=on-failure`、10 秒重试及 `UMask=0077`，禁用启动次数限制以支持长时间离线恢复。
 - launchd：标签 `local.rime-config`，写入 `~/Library/LaunchAgents/local.rime-config.plist`。在 `gui/<uid>` 域执行 enable/bootstrap，更新时先 bootout。采用 RunAtLoad、非零退出重启、10 秒节流及私有 umask。日志位于 `~/Library/Logs/rime-config/`，不自动轮转。
-- 使用当前 Python 的绝对路径和 `-u`，工作目录固定为项目目录，目标目录固定为安装时解析出的实际目录。只转存明确允许的持续运行参数；初始化、强制刷新及冲突选边等一次性动作不能与服务安装混用。
+- 使用工具环境内解释器绝对路径和 `-I -u -m client watch`，工作目录固定为用户配置目录，目标目录固定为安装时解析出的实际目录。只转存明确允许的持续运行参数；初始化、强制刷新及冲突选边等一次性动作不能与服务安装混用。
 - 启动参数中的文件路径在安装时转为绝对路径。systemd 参数处理引号、反斜杠、`%` 和 `$` 的转义并拒绝控制字符；launchd 使用 `plistlib` 编码参数数组，不经过 shell。
-- 安装先检测用户服务管理器，再用相同启动参数执行客户端 `--dry-run` 做离线预检查。预览注册本身不访问管理器、不执行预检查子进程、不写文件。
+- 安装先检测用户服务管理器，再用相同启动参数执行客户端 `run --dry-run` 做离线预检查。预览注册本身不访问管理器、不执行预检查子进程、不写文件。
 - 服务定义带安装器标记；Unix 服务文件以 0600 原子写入并拒绝符号链接，Windows 通过任务计划程序注册。无标记的同名定义拒绝覆盖。重复安装替换本用户的同名服务。卸载、状态查询无需加载设备身份或发现目标目录，因此失效配置不会阻碍卸载。
 - 注册失败会尝试恢复原服务文件及启用、运行状态；管理器持续不可用时仍尝试恢复文件，并明确报告未完成的恢复。安装成功仅代表管理器接受启动，不证明远端同步或原生词典导入成功。
 - 服务不复制当前 shell 的令牌或代理环境变量。优先使用私有 `device.local.json`；如依赖代理或旧 `token_env`，需在用户服务管理器中另行配置环境。服务固定目标后，修改路径记忆不会改变已安装服务，需重新安装。
@@ -340,18 +298,18 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 ## 跨平台计划与执行
 
 - `client/core/plans.py` 只生成、校验纯数据计划；禁止文件、网络和平台副作用。纯合并、HTTP 传输模块不得依赖前端，服务端不得依赖客户端编排，底层模块不得反向导入 CLI。
-- 根入口 `rime.py` 经 `client/cli.py`、`application/runtime.py` 和 `workflow.py` 编排；平台副作用由 `platforms/platform_execution.py` 分派。服务迁移须保留设备私有身份、原持续参数、备份和同步基线，不继续引用已移除的 `client/sync.py`。
+- 根入口 `rime-sync` 经 `client/cli.py`、`application/runtime.py` 和 `workflow.py` 编排；平台副作用由 `platforms/platform_execution.py` 分派。服务迁移须保留设备私有身份、原持续参数、备份和同步基线，不继续引用已移除的 `client/sync.py`。
 - 计划顶层固定为 `kind/version/platform/steps`，步骤固定为 `id/action/reason/requires/details`。依赖只引用前置步骤；未知版本、动作、平台或非法依赖必须在执行前拒绝。
 
 | 计划 | 版本与动作 | 约束 |
 | --- | --- | --- |
 | configuration-plan | v1；create/replace/delete/skip | before/after 为 SHA-256 或 null，动作须与指纹一致 |
 | native-plan | v1；execute/defer/skip/observe | 包含 last_success_at；observe 表示待运行时空闲探测 |
-| workflow-plan | v5，evaluate/skip | 固定七个阶段，拒绝旧工作流 |
+| workflow-plan | v6，evaluate/skip | 固定七个阶段，拒绝旧工作流 |
 
-v5 依次处理 HTTPS、短语应用、共享目录快照、第三方词典、部署、日志和备份清理。启用 HTTPS 后短语应用依赖远端成功。普通网络失败不阻止已落地外部配置的部署。第三方刷新失败时暂缓部署。
+v6 依次处理 HTTPS、短语应用、共享目录快照、第三方词典、部署、日志和备份清理。启用 HTTPS 后短语应用依赖远端成功。普通网络失败不阻止已落地外部配置的部署。第三方刷新失败时暂缓部署。
 
-`--plan-json` 只观察当前本地状态，不联网、不启动前端、不写路径记忆/状态或扩充清单；不包含令牌或词典正文。保存的计划不能作为执行输入。实际执行必须在远端合并后重新规划，并在备份、写入前复核源与目标指纹；保留锁、备份、CAS 和原生凭据检查。
+`plan --json` 只观察当前本地状态，不联网、不启动前端、不写路径记忆/状态或扩充清单；不包含令牌或词典正文。保存的计划不能作为执行输入。实际执行必须在远端合并后重新规划，并在备份、写入前复核源与目标指纹；保留锁、备份、CAS 和原生凭据检查。
 
 `workflow-plan.json` 与 `workflow-result.json` 保存本轮计划和结果，结果版本与计划一致；开始时记录 pending，随后记录 success/skipped/deferred/blocked/failed，异常时标出失败及未执行阶段。原生计划保存在 `native-all/plan.json`。禁止沿用上一轮成功记录掩盖本轮中断。
 
@@ -390,7 +348,7 @@ Windows 文件同步使用支持 `fsync` 的可写句柄；测试显式关闭 SQ
 
 `automation.json` 的 `deployment.commands` 使用按平台配置的绝对路径参数数组，优先于内置适配器。包装器读取 `RIME_USER_DIR`、`RIME_DEPLOY_IDLE_SECONDS`，等待真实原生完成后在 `RIME_DEPLOY_RECEIPT` 写入 `{"status":"success"}`；未开始可写 deferred。240 秒超时或缺凭据视为失败。远端主题不得携带本机执行命令。
 
-`--deploy-now` 仅用于显式单次短语应用与部署：保留范围、备份、锁、执行前指纹复核及完成凭据，只跳过部署的 unchanged/retry_at，并给予本次手动空闲许可；不修改共享 IdleProvider 或持久化策略。外部包装器收到零空闲阈值仍须返回完成凭据，deferred/失败返回非零。
+`deploy` 仅用于显式单次短语应用与部署：保留范围、备份、锁、执行前指纹复核及完成凭据，只跳过部署的 unchanged/retry_at，并给予本次手动空闲许可；不修改共享 IdleProvider 或持久化策略。外部包装器收到零空闲阈值仍须返回完成凭据，deferred/失败返回非零。
 
 该入口不进入云同步、词典交换、第三方下载或词典限频；记录独立 `deployment-test-result.json`，不覆盖完整工作流结果。CLI 拒绝与持续服务、初始化、发现及同步动作混用，服务参数白名单不得保存此开关。dry-run 不创建状态、路径记忆或平台执行器。验证时比较执行前后原生词典调度状态，确保手动部署未绕过词典冷却。
 
@@ -400,7 +358,7 @@ Windows 文件同步使用支持 `fsync` 的可写句柄；测试显式关闭 SQ
 
 部署在实际目录读取 `automation.json` 的 `deployment.watch_files`，只接受显式 YAML、Lua 相对路径。旧策略缺省为空，历史 linux_theme 开关不起作用。观察列表不授予写入或上传权限。部署还观察已启用的短语和第三方词典。后台服务不调用 chezmoi。
 
-输入行为验收可用 `RIME_TEST_PREFERENCES` 指向外部 hx_preferences.lua。方案、模型、OpenCC、图标及运行库插件需单独准备。
+输入行为验收可用 `RIME_TEST_PREFERENCES` 指向外部 hx_preferences.lua。图标及运行库插件需单独准备。
 
 ## 同步配置与 Git 边界
 
@@ -447,7 +405,7 @@ Docker 使用白名单，只打包代码、公开策略和运行依赖；测试�
 从仓库根目录执行；Windows 使用 `python`，其他平台使用对应原生解释器：
 
 ```bash
-python3 -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 docker build -f server/Dockerfile --target test -t rime-config-test:local .
 docker run --rm --network none --read-only --tmpfs /tmp rime-config-test:local
 ```

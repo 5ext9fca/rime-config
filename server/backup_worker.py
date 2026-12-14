@@ -46,14 +46,9 @@ def healthy(path,poll_seconds):
             and (not policy['enabled'] or value.get('last_success_at',0)>0))
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--settings',type=Path,default=Path(os.environ.get('RIME_SETTINGS','/config/settings.json')))
-    parser.add_argument('--once',action='store_true')
-    parser.add_argument('--force',action='store_true',help='创建一份新备份；仍遵守并发锁和保留策略')
-    parser.add_argument('--health',action='store_true')
-    parser.add_argument('--poll-seconds',type=int,default=60)
-    args=parser.parse_args()
+def execute(args,parser):
+    args.once=args.action=='run'
+    args.health=args.action=='health'
     if args.poll_seconds<1 or (args.force and not args.once):parser.error('--force requires --once; poll interval must be positive')
     if args.health:
         try:return 0 if healthy(args.settings,args.poll_seconds) else 1
@@ -72,4 +67,5 @@ def main():
     return 0
 
 
-if __name__=='__main__':sys.exit(main())
+if __name__ == "__main__":
+    raise SystemExit("请使用 python -m server --help")

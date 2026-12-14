@@ -39,9 +39,16 @@ class ServerFixture(unittest.TestCase):
                          'devices': [{'user': 'hx', 'device': 'a', 'token': 'a' * 40},
                                      {'user': 'hx', 'device': 'b', 'token': 'b' * 40},
                                      {'user': 'other', 'device': 'c', 'token': 'c' * 40}]}
+        devices=self.settings.pop('devices')
+        self.settings['users']=['hx','other']
         self.settings_path = self.root / 'settings.json'
         self.settings_path.write_text(json.dumps(self.settings))
         self.app = create_app(self.settings_path)
+        import sqlite3
+        from server import credentials
+        with sqlite3.connect(self.root/'state.sqlite3') as db:
+            for d in devices:
+                credentials.register(db,d['user'],dict(device=d['device'],token=d['token']))
 
     def call(self, method='GET', body=None, device='a', route='/rime/v1/state', headers=None):
         raw = json.dumps(body).encode() if body is not None else b''

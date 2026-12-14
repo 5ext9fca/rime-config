@@ -31,7 +31,7 @@ def manage_unix(action, args, script, target, system):
     if previous is not None and not owned(previous, system):
         raise ValueError(f'拒绝覆盖或删除非本安装器管理的服务文件，请先手动迁移: {path}')
     argv = command(args, script, target) if action == 'install' else None
-    data = render(system, argv, script.parent, home) if argv else None
+    data = render(system, argv, script, home) if argv else None
     if args.dry_run:
         print(f'服务预览: {action} {path}')
         if data:
@@ -49,7 +49,7 @@ def manage_unix(action, args, script, target, system):
         raise ValueError(f'{hint} {exc}') from exc
     if action == 'install':
         # Full local validation; no network, native sync, target or state writes.
-        preview = argv[:3] + argv[4:] + ['--dry-run']
+        preview = command(args,script,target,preview=True)
         result = run(preview, check=False)
         if result.returncode:
             raise ValueError('客户端预检查失败: ' + (result.stderr or result.stdout).strip())

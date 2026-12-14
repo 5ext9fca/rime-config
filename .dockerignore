@@ -26,4 +26,6 @@
 !client/**/
 !client/**/*.py
 !client/**/*.ps1
-!rime.py
+!server/__main__.py
+!server/__init__.py
+!server/devices.py

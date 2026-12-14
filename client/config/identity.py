@@ -1,4 +1,5 @@
 """Initialize and load a private, project-local device identity."""
+
 import getpass
 import json
 import os
@@ -12,8 +13,14 @@ from client.storage.config_paths import safe_path
 
 
 def valid_token(token):
-    if not isinstance(token, str) or len(token) < 32 or not token.isascii() or not all(33 <= ord(c) <= 126 for c in token) or token.startswith('REPLACE_'):
-        raise ValueError('设备令牌须为服务端配置的至少 32 字符令牌，不能使用占位符')
+    if (
+        not isinstance(token, str)
+        or len(token) < 32
+        or not token.isascii()
+        or not all(33 <= ord(c) <= 126 for c in token)
+        or token.startswith("REPLACE_")
+    ):
+        raise ValueError("令牌至少需要 32 个可打印 ASCII 字符，不能使用占位符")
     return token
 
 
@@ -22,67 +29,148 @@ def load_identity(path):
     safe_path(path.parent, path.name)
     if not path.exists():
         return {}
-    value = json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(value, dict) or set(value) != {'version', 'installation_id', 'token', 'target'}:
-        raise ValueError('设备配置字段须为 version、installation_id、token、target；可使用 --init 初始化')
-    if type(value['version']) is not int or value['version'] != 1:
-        raise ValueError('设备配置要求 version=1')
-    if not isinstance(value['installation_id'], str):
-        raise ValueError('installation_id 必须是字符串')
-    component(value['installation_id'])
-    valid_token(value['token'])
-    if not isinstance(value['target'], str) or not Path(value['target']).is_absolute():
-        raise ValueError('设备配置 target 必须为绝对路径')
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or set(value) != {
+        "version",
+        "installation_id",
+        "token",
+        "target",
+    }:
+        raise ValueError(
+            "设备配置字段须为 version、installation_id、token、target；可使用 rime-sync init 初始化"
+        )
+    if type(value["version"]) is not int or value["version"] != 1:
+        raise ValueError("设备配置要求 version=1")
+    if not isinstance(value["installation_id"], str):
+        raise ValueError("installation_id 必须是字符串")
+    component(value["installation_id"])
+    valid_token(value["token"])
+    if not isinstance(value["target"], str) or not Path(value["target"]).is_absolute():
+        raise ValueError("设备配置 target 必须为绝对路径")
     return value
 
 
 def installation_id(target):
-    path = Path(target) / 'installation.yaml'
+    path = Path(target) / "installation.yaml"
     if not path.exists():
         return None
     # Rime writes a simple top-level scalar. Avoid parsing unrelated YAML fields.
-    matches = [line for line in path.read_text(encoding='utf-8-sig').splitlines() if line.startswith('installation_id:')]
+    matches = [
+        line
+        for line in path.read_text(encoding="utf-8-sig").splitlines()
+        if line.startswith("installation_id:")
+    ]
     if len(matches) != 1:
-        raise ValueError('installation.yaml 的 installation_id 缺失或重复')
-    match = re.fullmatch(r'''installation_id:[ \t]*(?:"([^"\\]*)"|'([^']*)'|([A-Za-z0-9_.-]+))[ \t]*(?:#.*)?''', matches[0])
+        raise ValueError("installation.yaml 的 installation_id 缺失或重复")
+    match = re.fullmatch(
+        r"""installation_id:[ \t]*(?:"([^"\\]*)"|'([^']*)'|([A-Za-z0-9_.-]+))[ \t]*(?:#.*)?""",
+        matches[0],
+    )
     if not match:
-        raise ValueError('无法读取 installation_id；请使用 Rime 生成的普通字符串格式')
+        raise ValueError("无法读取 installation_id；请使用 Rime 生成的普通字符串格式")
     value = next(v for v in match.groups() if v is not None)
     component(value)
     return value
 
 
-def initialize(path, target, device_id=None, token_stdin=False):
-    path = Path(os.path.abspath(Path(path).expanduser()))
-    target = Path(os.path.abspath(Path(target).expanduser()))
-    old = load_identity(path)
-    detected = installation_id(target)
-    selected = device_id or detected or old.get('installation_id')
-    if not selected:
-        if not sys.stdin.isatty():
-            raise ValueError('无法检测安装 ID，请使用 --device-id 指定')
-        selected = input('Rime installation_id: ').strip()
-    component(selected)
-    if detected and selected != detected:
-        raise ValueError('--device-id 与目标 Rime installation.yaml 不一致')
-    if token_stdin:
-        token = sys.stdin.readline(8193).rstrip('\r\n')
-        if len(token) > 8192:
-            raise ValueError('设备令牌过长')
-    elif sys.stdin.isatty():
-        token = getpass.getpass('设备令牌（隐藏输入' + ('，留空保留已有令牌' if old else '') + '）: ')
-        if not token and old:
-            token = old['token']
-    elif old and old['installation_id'] == selected:
-        token = old['token']
-    else:
-        raise ValueError('非交互初始化请用 --token-stdin 从标准输入读取令牌')
-    if old and old['installation_id'] != selected and token == old['token']:
-        raise ValueError('安装 ID 已变化，请提供该设备对应的新令牌')
-    valid_token(token)
-    value = {'version': 1, 'installation_id': selected, 'token': token, 'target': str(target)}
-    safe_path(path.parent, path.name)
-    atomic_write(path, (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode())
-    os.chmod(path, 0o600)
-    print(f'设备配置已保存: {path}\n安装 ID: {selected}\n目标: {target}\n令牌已保存，未输出。', flush=True)
-    return value
+def initialize(
+    path, target, device_id=None, token_stdin=False, *, remote_path, server_url=None, source=None
+):
+    import secrets
+    from client.project import DEFAULTS
+    source=source or Path(path).parent/"config"
+    from client.storage.file_lock import lock_exclusive
+    from client.transport.http_transport import load_remote, request, validate_remote
+    from client.transport.remote_errors import RemoteError, RevisionChanged
+
+    path = Path(path).expanduser().absolute()
+    remote = Path(remote_path).expanduser().absolute()
+    target = Path(target).absolute()
+    device = installation_id(target)
+    if not device or (device_id and device != device_id):
+        raise ValueError("请确认 Rime 安装 ID")
+    pending = path.with_name(path.name + ".pending.local.json")
+    lock = path.with_name(path.name + ".lock.local.json")
+    files = [path, remote, pending, lock]
+    if len({str(f.resolve()).casefold() for f in files}) != 4:
+        raise ValueError("私有文件路径冲突")
+    for f in files:
+        safe_path(f.parent, f.name)
+        if target in f.resolve().parents or source in f.resolve().parents:
+            raise ValueError("私有文件不能放入 Rime 或配置源")
+    config = load_remote(remote if remote.exists() else DEFAULTS / "remote.json.example")
+    default = config["url"] if "YOUR_PUBLIC_HOST" not in config["url"] else ""
+    if not server_url and not token_stdin and sys.stdin.isatty():
+        server_url = input(f"HTTPS 服务端地址 [{default}]: ").strip()
+    url = (server_url or default).rstrip("/")
+    if not url:
+        raise ValueError("请提供 --server-url")
+    if not url.endswith("/rime/v1/state"):
+        url += "/rime/v1/state"
+    config.update(url=url, enabled=True)
+    validate_remote(config)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with lock.open("a") as stream:
+        lock_exclusive(stream)
+        old = load_identity(path)
+        binding = [url, device, str(target)]
+        saved = json.loads(pending.read_text()) if pending.exists() else {}
+        if saved and saved["binding"] != binding:
+            raise ValueError("有其他待确认注册")
+        try:
+            if old:
+                if (
+                    (default != url and not (saved and saved["token"] == old["token"]))
+                    or old["installation_id"] != device
+                    or old["target"] != str(target)
+                ):
+                    raise ValueError("已有设备绑定不同，请核对身份")
+                result = request(dict(config, token=old["token"]), "GET")
+                value = old
+            else:
+                candidate = (
+                    valid_token(saved["token"]) if saved else secrets.token_urlsafe(48)
+                )
+                if not token_stdin and not sys.stdin.isatty():
+                    raise ValueError("请用 --token-stdin")
+                secret = valid_token(
+                    sys.stdin.readline(8193).rstrip("\r\n")
+                    if token_stdin
+                    else getpass.getpass("统一注册令牌: ")
+                )
+                atomic_write(
+                    pending, json.dumps(dict(binding=binding, token=candidate)).encode()
+                )
+                result = request(
+                    dict(
+                        config,
+                        url=url.removesuffix("/state") + "/devices/register",
+                        token=secret,
+                    ),
+                    "POST",
+                    dict(device=device, token=candidate),
+                )
+                if not isinstance(result, dict) or result.get("status") != "registered":
+                    raise ValueError("注册凭据无效")
+                value = dict(
+                    version=1,
+                    installation_id=device,
+                    token=candidate,
+                    target=str(target),
+                )
+            if (
+                not isinstance(result, dict)
+                or result.get("device") != device
+                or not result.get("user")
+            ):
+                raise ValueError("服务端设备不匹配")
+        except RevisionChanged as exc:
+            raise ValueError("设备 ID 已占用或超出注册限制") from exc
+        except RemoteError as exc:
+            raise ValueError("注册或验证失败，请核对地址和凭据并重试") from exc
+        if not old:
+            atomic_write(path, json.dumps(value, indent=2).encode())
+        atomic_write(remote, json.dumps(config, indent=2).encode())
+        pending.unlink(missing_ok=True)
+        print("设备身份已确认，云同步已启用。")
+        return value

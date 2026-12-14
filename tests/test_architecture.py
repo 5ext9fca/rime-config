@@ -19,7 +19,7 @@ class ArchitectureTests(unittest.TestCase):
                     self.assertFalse(module.startswith(('client.application','client.platforms','client.cli')), (relative,module))
     def test_no_module_imports_cli_as_utility(self):
         for path in (ROOT/'client').rglob('*.py'):
-            if path.name=='cli.py':continue
+            if path.name in ('cli.py','__main__.py','windows_runner.py'):continue
             for node in ast.walk(ast.parse(path.read_text())):
                 if isinstance(node,ast.ImportFrom):self.assertNotIn(node.module,('sync','client.cli'))
         self.assertFalse((ROOT/'client/sync.py').exists())

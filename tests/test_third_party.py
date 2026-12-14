@@ -156,13 +156,13 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(self.run_refresh(now=101), 'unchanged')
         self.assertTrue((self.target / 'cn_dicts/test.dict.yaml').exists())
 
-    def test_project_config_is_valid_and_excludes_entrypoints(self):
+    def test_project_config_is_valid_and_includes_entrypoints(self):
         root = Path(__file__).resolve().parents[1]
         scope = json.loads((root / 'sync-manifest.json').read_text())['configuration']['files']
         config = t.load_config(root / 'third-party.json', scope)
         self.assertEqual(config['source']['repository'], 'iDvel/rime-ice')
-        self.assertNotIn('rime_ice.dict.yaml', config['source']['files'])
-        self.assertNotIn('melt_eng.dict.yaml', config['source']['files'])
+        self.assertIn('rime_ice.dict.yaml', config['source']['files'])
+        self.assertIn('melt_eng.dict.yaml', config['source']['files'])
 
 
 if __name__ == '__main__':

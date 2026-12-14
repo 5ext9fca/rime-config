@@ -2,7 +2,7 @@
 import base64
 from contextlib import closing
 import binascii
-import hmac
+import time
 import json
 import os
 from pathlib import Path
@@ -34,7 +34,7 @@ def decode(value):
 def create_app(settings_path=None):
     path = Path(settings_path or os.environ.get('RIME_SETTINGS', '/config/settings.json'))
     settings = json.loads(path.read_text())
-    required = {'database', 'scope', 'max_request_bytes', 'max_state_bytes', 'devices'}
+    required = {'database', 'scope', 'max_request_bytes', 'max_state_bytes', 'users'}
     if not required <= set(settings) or set(settings)-required-{'auto_expand_dictionaries','max_dictionaries','backups'}:
         raise ValueError('Invalid server settings fields')
     for key in ('max_request_bytes', 'max_state_bytes'):
@@ -50,35 +50,26 @@ def create_app(settings_path=None):
         raise ValueError('Invalid backup policy')
     scope_path = (path.parent / settings['scope']).resolve()
     load_scope(scope_path)
-    devices = settings['devices']
-    if not isinstance(devices, list) or not devices:
-        raise ValueError('Configure at least one device')
-    tokens, identities = set(), set()
-    for device in devices:
-        if not isinstance(device, dict) or set(device) != {'user', 'device', 'token'}:
-            raise ValueError('Invalid device settings')
-        component(device['user'])
-        component(device['device'])
-        token = device['token']
-        if not isinstance(token, str) or len(token) < 32 or not token.isascii() or not all(33 <= ord(c) <= 126 for c in token) or token.startswith('REPLACE_'):
-            raise ValueError('Replace device token with a random secret of at least 32 characters')
-        identity = (device['user'], device['device'])
-        if token in tokens or identity in identities:
-            raise ValueError('Duplicate device identity or token')
-        tokens.add(token)
-        identities.add(identity)
+    users = settings['users']
+    if not isinstance(users,list) or not users or len(set(map(component,users))) != len(users):
+        raise ValueError('Invalid users')
     db_path = (path.parent / settings['database']).resolve()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(db_path)) as db, db:
         db.execute('PRAGMA journal_mode=WAL')
         database.initialize(db)
+        if not db.execute("SELECT 1 FROM maintenance WHERE key='devices-v2'").fetchone():
+            if db.execute('SELECT 1 FROM credentials').fetchone():
+                raise ValueError('Migrate legacy credentials first')
+            db.execute("INSERT OR IGNORE INTO maintenance VALUES('devices-v2',1)")
         db.execute('CREATE TABLE IF NOT EXISTS states (user TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL)')
 
-    def transact(device, patch=None):
+    def transact(device, token, patch=None):
         scope = load_scope(scope_path)
         configs = set(phrase_files(scope))
         with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
             db.execute('BEGIN IMMEDIATE' if patch is not None else 'BEGIN')
+            if credentials.authenticate(db, users, token)[0]!=device:raise APIError(401,"Revoked")
             if auto_expand and scope['dictionaries']['enabled']:
                 scope['dictionaries']['names'] = sorted(set(scope['dictionaries']['names']) | {r[0] for r in db.execute('SELECT name FROM dictionary_scopes WHERE user=?',(device['user'],))})
             names = set(scope['dictionaries']['names']) if scope['dictionaries']['enabled'] else set()
@@ -119,7 +110,7 @@ def create_app(settings_path=None):
     def application(environ, start_response):
         def reply(status, value):
             data = json.dumps(value, ensure_ascii=False).encode()
-            statuses = {200: 'OK', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 411: 'Length Required', 413: 'Content Too Large', 415: 'Unsupported Media Type', 503: 'Service Unavailable'}
+            statuses = {200: 'OK', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 411: 'Length Required', 413: 'Content Too Large', 415: 'Unsupported Media Type', 429: 'Too Many Requests', 503: 'Service Unavailable'}
             start_response(f'{status} {statuses[status]}', [('Content-Type', 'application/json; charset=utf-8'), ('Content-Length', str(len(data))), ('Cache-Control', 'private, no-store'), ('X-Content-Type-Options', 'nosniff')])
             return [data]
         try:
@@ -127,20 +118,59 @@ def create_app(settings_path=None):
             method = environ.get('REQUEST_METHOD', '')
             if route == '/healthz' and method == 'GET':
                 from client.maintenance.logs import clean
-                clean(db_path.parent / 'logs', {'enabled':True,'retention_days':30})
+
+                clean(db_path.parent / "logs", {"enabled": True, "retention_days": 30})
                 with closing(sqlite3.connect(db_path)) as db, db:
-                    db.execute('SELECT 1 FROM states LIMIT 1')
-                return reply(200, {'status': 'ok'})
-            if route not in ('/rime/v1/state','/rime/v1/token/refresh','/rime/v1/scope/dictionaries'):
-                return reply(404, {'error': 'Not found'})
-            auth = environ.get('HTTP_AUTHORIZATION', '')
-            with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
-                db.execute('BEGIN IMMEDIATE')
-                identity, auth_kind = credentials.authenticate(db,devices,auth[7:] if auth.startswith('Bearer ') else '', refresh=route=='/rime/v1/token/refresh')
-            if identity is None:
-                return reply(401, {'error': 'Invalid credentials'})
+                    db.execute("SELECT 1 FROM states LIMIT 1")
+                return reply(200, {"status": "ok"})
+            if route == "/rime/v1/devices/register":
+                if method != "POST":
+                    return reply(405, {"error": "Use POST"})
+                auth = environ.get("HTTP_AUTHORIZATION", "")
+                with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    minute = int(time.time() // 60)
+                    db.execute(
+                        "DELETE FROM registration_limit WHERE minute!=?", (minute,)
+                    )
+                    db.execute(
+                        "INSERT INTO registration_limit VALUES (?,1) ON CONFLICT(minute) DO UPDATE SET attempts=attempts+1",
+                        (minute,),
+                    )
+                    if (
+                        db.execute(
+                            "SELECT attempts FROM registration_limit"
+                        ).fetchone()[0]
+                        > 60
+                    ):
+                        return reply(429, {"error": "Rate limited"})
+                    row = db.execute(
+                        "SELECT user FROM enrollment WHERE hash=?",
+                        (credentials.digest(auth[7:]),),
+                    ).fetchone()
+                    if not auth.startswith("Bearer ") or not row or row[0] not in users:
+                        return reply(401, {"error": "Invalid registration"})
+                    identity = {"user": row[0]}
+            elif route not in (
+                "/rime/v1/state",
+                "/rime/v1/token/refresh",
+                "/rime/v1/scope/dictionaries",
+            ):
+                return reply(404, {"error": "Not found"})
+            else:
+                auth = environ.get("HTTP_AUTHORIZATION", "")
+                with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    identity, auth_kind = credentials.authenticate(
+                        db,
+                        users,
+                        auth[7:] if auth.startswith("Bearer ") else "",
+                        refresh=route == "/rime/v1/token/refresh",
+                    )
+                if identity is None:
+                    return reply(401, {"error": "Invalid credentials"})
             if method == 'GET' and route == '/rime/v1/state':
-                return reply(200, transact(identity))
+                return reply(200, transact(identity, auth[7:]))
             if method != ('PATCH' if route == '/rime/v1/state' else 'POST'):
                 return reply(405, {'error': 'Use GET or PATCH'})
             if environ.get('CONTENT_TYPE', '').split(';')[0] != 'application/json':
@@ -159,11 +189,25 @@ def create_app(settings_path=None):
             payload = json.loads(body)
             if not isinstance(payload, dict):
                 raise APIError(400, 'Expected JSON object')
-            if route != '/rime/v1/state':
+            if route != "/rime/v1/state":
                 with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
-                    db.execute('BEGIN IMMEDIATE')
+                    db.execute("BEGIN IMMEDIATE")
+                    if route.endswith("/devices/register"):
+                        if db.execute(
+                            "SELECT user FROM enrollment WHERE hash=?",
+                            (credentials.digest(auth[7:]),),
+                        ).fetchone() != (identity["user"],):
+                            raise APIError(401, "Registration expired")
+                        try:
+                            return reply(
+                                200, credentials.register(db, identity["user"], payload)
+                            )
+                        except PermissionError:
+                            raise APIError(409, "Device conflict or limit")
                     # Revalidate under the mutation lock: another worker may rotate.
-                    identity, auth_kind = credentials.authenticate(db,devices,auth[7:],refresh=route=='/rime/v1/token/refresh')
+                    identity, auth_kind = credentials.authenticate(
+                        db, users, auth[7:], refresh=route == "/rime/v1/token/refresh"
+                    )
                     if identity is None:raise APIError(401,'Invalid credentials')
                     if route.endswith('/token/refresh'):
                         if set(payload) != {'token'}:raise APIError(400,'Invalid rotation payload')
@@ -175,7 +219,7 @@ def create_app(settings_path=None):
                         if set(payload) != {'names'}:raise APIError(400,'Invalid scope payload')
                         result={'names':scopes.extend_scope(db,identity['user'],payload['names'],scope['dictionaries']['names'],max_dictionaries)}
                 return reply(200,result)
-            return reply(200, transact(identity, payload))
+            return reply(200, transact(identity, auth[7:], payload))
         except APIError as exc:
             return reply(exc.status, {'error': exc.message})
         except (ValueError, TypeError, KeyError):

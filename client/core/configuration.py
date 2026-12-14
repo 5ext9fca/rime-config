@@ -10,13 +10,13 @@ import uuid
 from client.storage.file_lock import lock_exclusive
 from client.storage.filesystem import atomic_write
 from client.storage.config_paths import safe_path
-from client.project import SOURCE
+from client.project import DEFAULTS
 from client.core.scope import PHRASE
 
 
 def default_target(system=None, release=None):
     from client.config.paths import discover, load_paths, platform_key
-    return discover(load_paths(SOURCE.parent / 'paths.json'), platform_key(system, release))
+    return discover(load_paths(DEFAULTS / 'paths.json'), platform_key(system, release))
 
 
 def snapshot(source, includes=None, allow_empty=False):

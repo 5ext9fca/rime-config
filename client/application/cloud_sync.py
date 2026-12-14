@@ -143,7 +143,7 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
                 conflict_path = safe_path(state, 'conflicts.json')
                 atomic_write(conflict_path, json.dumps({'revision': remote['revision'], 'files': conflicts}, indent=2).encode())
                 if resolve not in ('local', 'remote'):
-                    raise RemoteError(f'短语冲突，双方 Base64 内容已保留: {conflict_path}；检查后使用 --resolve-conflicts local 或 remote')
+                    raise RemoteError(f'短语冲突，双方 Base64 内容已保留: {conflict_path}；检查后使用 rime-sync sync --resolve local 或 remote')
                 print(f'按显式选择解决 {len(conflicts)} 个短语冲突: {resolve}', flush=True)
             # All config conflicts are detected before native commands or uploads.
             with tempfile.TemporaryDirectory(prefix='incoming-', dir=state) as temp:

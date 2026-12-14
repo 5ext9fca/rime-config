@@ -16,7 +16,9 @@ def run(args, target, state, source):
     policy = dict(load_automation(args.automation_config)['deployment'], enabled=True)
     watched = policy['watch_files']
     third = load_config(args.third_party_config, names + watched)
-    resources = watched + (names if scope['enabled'] else []) + (third['source']['files'] if third['enabled'] else [])
+    from client.providers.resources import names as resource_names
+    if (state/'third-party/transaction.json').exists():raise ValueError('请先恢复资源事务')
+    resources = watched + (names if scope['enabled'] else []) + (resource_names(third) if third['enabled'] else [])
     if not resources:
         raise ValueError('没有启用的受管部署资源')
     report = {'version': 1, 'operation': 'deploy-now', 'status': 'pending', 'configuration': 'pending'}

@@ -84,15 +84,15 @@ class ClientRetentionTests(unittest.TestCase):
         self.assertEqual(len(list(group.glob('*.json'))),2)
         self.assertEqual(len(list((group/'.completed').glob('*.json'))),2)
 
-    def test_workflow_v5_cleanup_independent_and_legacy_policy_opt_out(self):
+    def test_workflow_v6_cleanup_independent_and_legacy_policy_opt_out(self):
         from client.config.automation import load
         config={'version':1,'linux_theme':True,'deployment':{'enabled':False,'idle_seconds':30,'retry_seconds':900,'commands':{}},
                 'logs':{'enabled':True,'retention_days':30,'max_file_bytes':1000}}
         p=self.root/'auto.json';p.write_text(json.dumps(config));self.assertFalse(load(p)['backups']['enabled'])
         config['backups']=self.policy
         plan=plans.workflow('linux',remote=True,configuration=True,dictionaries=False,store=False,third_party=False,automation=config)
-        self.assertEqual(plan['version'],5)
-        handlers={k:lambda:{'status':'success','reason':'okay'} for k in plans.STAGES_V5}
+        self.assertEqual(plan['version'],6)
+        handlers={k:lambda:{'status':'success','reason':'okay'} for k in plans.STAGES_V6}
         handlers['remote-sync']=lambda:{'status':'failed','reason':'offline'}
         result=plans.execute_workflow(plan,handlers)
         self.assertEqual(result['steps'][-1]['status'],'success')
@@ -106,11 +106,11 @@ class ServerBackupTests(unittest.TestCase):
         self.scope={'version':1,'configuration':{'enabled':True,'files':['a.yaml']},'dictionaries':{'enabled':True,'names':['rime_ice']}}
         (self.root/'scope.json').write_text(json.dumps(self.scope))
         self.settings={'database':str(self.database),'scope':'scope.json','max_request_bytes':10000,'max_state_bytes':100000,
-                       'devices':[{'user':'test','device':'a','token':'x'*40}], 'backups':self.policy,'auto_expand_dictionaries':True}
+                       'users':['test'], 'backups':self.policy,'auto_expand_dictionaries':True}
         self.path=self.root/'settings.json';self.path.write_text(json.dumps(self.settings));create_app(self.path)
         with closing(sqlite3.connect(self.database)) as db, db:
-            credentials.authenticate(db,self.settings['devices'],'x'*40)
-            credentials.rotate(db,self.settings['devices'][0],'current','y'*40)
+            credentials.register(db,'test',dict(device='a',token='x'*40))
+            credentials.rotate(db,dict(user='test',device='a'),'current','y'*40)
             scopes.extend_scope(db,'test',['extra'],['rime_ice'],128)
             db.execute('INSERT INTO states VALUES (?,?,?)',('test',5,json.dumps({'configuration':{},'dictionaries':{}})))
 

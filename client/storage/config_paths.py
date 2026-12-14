@@ -24,7 +24,9 @@ def relative_name(name):
     return p
 
 
-def safe_path(root, name=''):
+MODEL = 'wanxiang-lts-zh-hans.gram'
+
+def safe_path(root, name='', *, resource=False):
     path = root
     # Check ancestors as well: never traverse a destination symlink.
     for p in reversed((root, *root.parents)):
@@ -33,7 +35,7 @@ def safe_path(root, name=''):
         if p.exists() and not p.is_dir():
             raise ValueError(f'目录被文件阻挡: {p}')
     if name:
-        parts = relative_name(name).parts
+        parts = (MODEL,) if resource and name==MODEL else relative_name(name).parts
         for i, part in enumerate(parts):
             path /= part
             if is_link(path):

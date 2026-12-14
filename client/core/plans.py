@@ -14,7 +14,7 @@ ACTIONS = {
     'workflow-plan': {'evaluate', 'skip'},
 }
 STAGES = ('remote-sync', 'phrase-apply', 'dictionary-exchange', 'third-party-refresh')
-STAGES_V5 = STAGES + ('frontend-deploy', 'log-cleanup', 'backup-cleanup')
+STAGES_V6 = STAGES + ('frontend-deploy', 'log-cleanup', 'backup-cleanup')
 
 
 def step(identifier, action, reason, details=None, requires=()):
@@ -23,7 +23,7 @@ def step(identifier, action, reason, details=None, requires=()):
 
 
 def envelope(kind, platform, steps):
-    value = dict(kind=kind, version=5 if kind == "workflow-plan" else 1, platform=platform, steps=steps)
+    value = dict(kind=kind, version=6 if kind == "workflow-plan" else 1, platform=platform, steps=steps)
     validate(value, kind)
     return value
 
@@ -31,7 +31,7 @@ def envelope(kind, platform, steps):
 def validate(value, kind=None):
     if (not isinstance(value, dict) or set(value) != FIELDS or not isinstance(value['kind'], str) or value['kind'] not in KINDS
             or (kind and value['kind'] != kind) or type(value['version']) is not int
-            or value['version'] != (5 if value['kind']=='workflow-plan' else 1) or not isinstance(value['platform'], str) or value['platform'] not in PLATFORMS
+            or value['version'] != (6 if value['kind']=='workflow-plan' else 1) or not isinstance(value['platform'], str) or value['platform'] not in PLATFORMS
             or not isinstance(value['steps'], list)):
         raise ValueError('不支持的计划类型、版本、平台或字段')
     seen = set()
@@ -58,7 +58,7 @@ def validate(value, kind=None):
             stamp = details.get('last_success_at')
             if set(details) != {'last_success_at'} or type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0:
                 raise ValueError('原生计划成功时间无效')
-    if value['kind'] == 'workflow-plan' and tuple(i['id'] for i in value['steps']) != STAGES_V5:
+    if value['kind'] == 'workflow-plan' and tuple(i['id'] for i in value['steps']) != STAGES_V6:
         raise ValueError('工作流阶段必须符合固定顺序')
     if value['kind'] == 'native-plan' and (len(value['steps']) != 1 or value['steps'][0]['id'] != 'native-sync'):
         raise ValueError('原生计划必须只有一个全量同步动作')
@@ -119,7 +119,7 @@ def maintenance_steps(automation, phrase, third_party, third_party_only):
 
 
 def workflow(platform, *, remote, configuration, dictionaries, store, third_party,
-             third_party_only=False, native_backend='snapshots-only', automation=None):
+             third_party_only=False, resource_mode='dictionary', native_backend='snapshots-only', automation=None):
     remote = remote and not third_party_only
     config = configuration and not third_party_only
     exchange = dictionaries and store and not remote and not third_party_only
@@ -134,7 +134,7 @@ def workflow(platform, *, remote, configuration, dictionaries, store, third_part
              'shared-store' if exchange else 'handled-by-remote' if remote else 'disabled',
              {'native_backend': native_backend}),
         step('third-party-refresh', 'evaluate' if third_party else 'skip',
-             'independent-schedule' if third_party else 'disabled'),
+             'independent-schedule' if third_party else 'disabled', {'mode':resource_mode}),
     ] + maintenance_steps(automation, config, third_party, third_party_only))
     return validate(base)
 
@@ -146,7 +146,7 @@ def execute_workflow(plan, handlers, publish=None):
     semantics. Unexpected exceptions still abort, preserving current behavior.
     """
     validate(plan, 'workflow-plan')
-    if set(handlers) != set(STAGES_V5) or not all(callable(v) for v in handlers.values()):
+    if set(handlers) != set(STAGES_V6) or not all(callable(v) for v in handlers.values()):
         raise ValueError('工作流执行器不完整')
     report = {'kind': 'workflow-result', 'version': plan['version'], 'platform': plan['platform'],
               'steps': [{'id': i['id'], 'status': 'pending', 'reason': 'not-started'} for i in plan['steps']]}

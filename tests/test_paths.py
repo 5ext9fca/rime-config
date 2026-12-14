@@ -121,7 +121,7 @@ class PathTests(unittest.TestCase):
     def test_discovery_cli_is_offline_and_preview_does_not_write(self):
         config = self.root / 'paths.json'
         config.write_text(json.dumps(self.config))
-        argv = ['sync.py', '--discover-target', '--paths-config', str(config), '--paths-state', str(self.memory),
+        argv = ['sync.py', 'target','discover', '--paths-config', str(config), '--paths-state', str(self.memory),
                 '--device-config', str(self.root / 'device.local.json')]
         with patch.object(sys, 'argv', argv + ['--dry-run']), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(), 0)

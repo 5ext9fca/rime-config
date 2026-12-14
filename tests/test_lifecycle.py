@@ -43,7 +43,8 @@ class LifecycleServerTests(ServerFixture):
         self.assertEqual(self.call('POST',{'token':new},route=url)[0],200)
         self.app=create_app(self.settings_path)
         self.assertEqual(self.call(headers={'HTTP_AUTHORIZATION':'Bearer '+new})[0],200)
-        self.settings['devices'][0]['token']='replacement-'+'q'*40
+        with closing(sqlite3.connect(dbpath)) as db, db:
+            db.execute("UPDATE credentials SET current='',previous='' WHERE device='a'")
         self.settings_path.write_text(json.dumps(self.settings));self.app=create_app(self.settings_path)
         self.assertEqual(self.call(headers={'HTTP_AUTHORIZATION':'Bearer '+new})[0],401)
 
@@ -142,11 +143,11 @@ class AutomationTests(unittest.TestCase):
         except OSError:pass
         self.assertEqual(logs.clean(self.root,policy),1);self.assertTrue(keep.exists());self.assertTrue(log.path.exists())
 
-    def test_workflow_v5_rejects_missing_stage_and_orders_deploy(self):
+    def test_workflow_v6_rejects_missing_stage_and_orders_deploy(self):
         auto={'linux_theme':True,'deployment':{'enabled':True},'logs':{'enabled':True}}
         plan=plans.workflow('linux',remote=True,configuration=True,dictionaries=True,store=False,third_party=True,automation=auto)
-        self.assertEqual(plan['version'],5)
-        handlers={k:Mock(return_value={'status':'success','reason':'ok'}) for k in plans.STAGES_V5}
+        self.assertEqual(plan['version'],6)
+        handlers={k:Mock(return_value={'status':'success','reason':'ok'}) for k in plans.STAGES_V6}
         handlers['remote-sync'].return_value={'status':'failed','reason':'offline'}
         result=plans.execute_workflow(plan,handlers)
         handlers['frontend-deploy'].assert_called_once();handlers['log-cleanup'].assert_called_once()

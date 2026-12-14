@@ -1,7 +1,6 @@
 """pythonw entry point: keep the client in the task process and capture its logs."""
 import os
 from pathlib import Path
-import runpy
 import sys
 import traceback
 if not __package__:
@@ -9,6 +8,7 @@ if not __package__:
 
 
 def main():
+    from client.cli import main as run_client
     from client.storage.config_paths import safe_path
     log = Path(os.environ['LOCALAPPDATA']) / 'rime-config/logs/service.log'
     safe_path(log.parent, log.name)
@@ -20,8 +20,7 @@ def main():
     with log.open('a', encoding='utf-8', buffering=1) as stream:
         sys.stdout = sys.stderr = stream
         try:
-            sys.argv = sys.argv[1:]
-            runpy.run_path(sys.argv[0], run_name='__main__')
+            raise SystemExit(run_client())
         except SystemExit:
             raise
         except BaseException:

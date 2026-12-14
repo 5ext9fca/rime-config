@@ -23,7 +23,31 @@ class RefreshError(RuntimeError):
 
 def load_config(path, personal_files):
     config = json.loads(Path(path).read_text(encoding='utf-8'))
-    keys = {'enabled', 'interval_seconds', 'retry_seconds', 'timeout_seconds', 'max_download_bytes', 'source'}
+    keys = {
+        "enabled",
+        "interval_seconds",
+        "retry_seconds",
+        "timeout_seconds",
+        "max_download_bytes",
+        "source",
+    }
+    full = isinstance(config, dict) and config.get("version") == 2
+    if full:
+        keys.update({"version", "model"})
+        from client.storage.config_paths import MODEL
+
+        m = config.get("model")
+        if (
+            not isinstance(m, dict)
+            or set(m) != {"enabled", "repository", "tag", "asset", "max_download_bytes"}
+            or type(m["enabled"]) != bool
+            or m["asset"] != MODEL
+            or m["repository"] != "amzxyz/rime-wanxiang-data"
+            or m["tag"] != "LTS"
+            or type(m["max_download_bytes"]) != int
+            or m["max_download_bytes"] <= 0
+        ):
+            raise ValueError("模型配置无效")
     if not isinstance(config, dict) or set(config) != keys:
         raise ValueError('第三方配置字段必须为: ' + ', '.join(sorted(keys)))
     if type(config['enabled']) is not bool:
@@ -43,18 +67,36 @@ def load_config(path, personal_files):
         raise ValueError('ref 必须是分支、标签或提交 SHA')
     files = source['files']
     if not isinstance(files, list) or not files or not all(isinstance(n, str) for n in files):
-        raise ValueError('source.files 必须是非空文件列表')
+        raise ValueError("source.files 必须是非空文件列表")
     if len({name.casefold() for name in files}) != len(files):
-        raise ValueError('source.files 不能重复')
+        raise ValueError("source.files 不能重复")
     for name in files:
         relative_name(name)
         p = relative_name(name.casefold())
-        if not (name.endswith('.dict.yaml') or name.endswith('.txt')) or p.name.startswith('custom_phrase'):
-            raise ValueError(f'只允许第三方词典文件: {name}')
+        if full:
+            from client.providers.resources import allowed
+
+            if not allowed(name):
+                raise ValueError(f"禁止托管资源: {name}")
+        elif not (
+            name.endswith(".dict.yaml") or name.endswith(".txt")
+        ) or p.name.startswith("custom_phrase"):
+            raise ValueError(f"只允许第三方词典文件: {name}")
         for personal in personal_files:
             q = relative_name(personal.casefold())
             if p == q or p in q.parents or q in p.parents:
-                raise ValueError(f'第三方词典与个人配置清单冲突: {name}')
+                raise ValueError(f"第三方词典与个人配置清单冲突: {name}")
+    if full:
+        from client.config.paths import platform_key
+
+        frontend = {"windows": "weasel.yaml", "macos": "squirrel.yaml"}.get(
+            platform_key()
+        )
+        source["files"] = [
+            n
+            for n in files
+            if n not in ("squirrel.yaml", "weasel.yaml") or n == frontend
+        ]
     return config
 
 
@@ -104,6 +146,8 @@ def validate_blob(name, data, item):
     blob_sha = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
     if len(data) != item['size'] or blob_sha != item['sha']:
         raise ValueError(f'词典完整性校验失败: {name}')
+    if name=='lua/lunar.db':return
+    if name.endswith('.json'):json.loads(data)
     text = data.decode('utf-8-sig')
     if not text.strip() or '\0' in text:
         raise ValueError(f'词典文本无效: {name}')
@@ -118,6 +162,8 @@ def fingerprint(config):
 
 def refresh(config, target, state, dry_run=False, force=False, now=None):
     """No network in dry-run; stage all blobs before backing up/replacing targets."""
+    if config.get('version')==2 and not dry_run and config['enabled']:
+        raise ValueError('完整资源必须通过工作流事务升级')
     if not config['enabled']:
         if dry_run or force:
             print('第三方词典刷新已由项目配置禁用。', flush=True)

@@ -59,7 +59,7 @@ def existing_target(value):
     path = Path(os.path.abspath(Path(value).expanduser()))
     safe_path(path)
     if not path.is_dir():
-        raise ValueError(f'实际配置目录不存在或不可访问: {path}；检查挂载，或使用 --rediscover-target/--target')
+        raise ValueError(f'实际配置目录不存在或不可访问: {path}；检查挂载，或使用 rime-sync target rediscover 或 --target')
     return path
 
 
