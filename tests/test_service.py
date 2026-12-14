@@ -37,7 +37,7 @@ class ServiceTests(unittest.TestCase):
         patch.object(service.os, 'getuid', return_value=1000, create=True).start()
         self.addCleanup(patch.stopall)
         patch.object(Path, 'home', return_value=self.root).start()
-        patch.object(service.platform, 'system', side_effect=lambda: self.system).start()
+        patch('platform.system', side_effect=lambda: self.system).start()
         patch.dict(os.environ, {'XDG_CONFIG_HOME': str(self.root / 'xdg')}).start()
         patch.object(service, 'run', side_effect=self.fake_run).start()
         patch('sys.stdout', new=io.StringIO()).start()
@@ -199,11 +199,19 @@ class ServiceTests(unittest.TestCase):
         doc = plistlib.loads(service.render('Darwin', [value], self.root, self.root))
         self.assertEqual(doc['ProgramArguments'], [value])
 
+    def test_service_preview_uses_future_user_paths(self):
+        from client.project import configure
+        args=cli.parse_args(['service','install','--dry-run','--config-dir',str(self.script)])
+        configure(args,create=False)
+        argv=service.command(args,self.script,self.root/'Rime')
+        self.assertEqual(argv[argv.index('--remote-config')+1],str(self.script/'remote.json'))
+        self.assertFalse(self.script.exists())
+
     def test_status_and_uninstall_bypass_target_and_identity(self):
         for action in ('status', 'uninstall'):
             with patch.object(sys, 'argv', ['sync.py', 'service', action]), \
                     patch('client.config.identity.load_identity', side_effect=AssertionError('must not load')), \
-                    patch.object(dispatcher, 'manage', return_value=0) as manage:
+                    patch('client.platforms.platform_execution.UnixExecutor.service', return_value=0) as manage:
                 self.assertEqual(cli.main(), 0)
                 self.assertEqual(manage.call_args.args[0], action)
 

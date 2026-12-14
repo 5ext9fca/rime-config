@@ -1,17 +1,14 @@
 """Squirrel CLI maintenance with fresh, PID-bound librime task evidence."""
-import ctypes
 import json
-import os
-from pathlib import Path
 import re
 import subprocess
 import tempfile
 import time
-from client.storage.filesystem import atomic_write
-from client.maintenance.lock import maintenance_lock
-
+from pathlib import Path
 
 from client.maintenance.idle import IdleProvider
+from client.maintenance.lock import maintenance_lock
+from client.storage.filesystem import atomic_write
 
 
 def frontend():

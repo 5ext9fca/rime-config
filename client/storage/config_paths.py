@@ -1,4 +1,5 @@
-from client.core.paths import MODEL, relative_name, windows_reserved as windows_reserved
+from client.core.paths import MODEL, relative_name
+from client.core.paths import windows_reserved as windows_reserved
 from client.storage.filesystem import is_link
 
 

@@ -26,6 +26,7 @@ def function(lib,name,result,*arguments):
 
 from pathlib import Path
 
+
 def configured_sync_dir(target, dll):
     """Read YAML through librime without setup, deployment or identity writes."""
     lib = C.CDLL(str(dll))

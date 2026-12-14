@@ -1,8 +1,9 @@
 """pythonw entry point: keep the client in the task process and capture its logs."""
 import os
-from pathlib import Path
 import sys
 import traceback
+from pathlib import Path
+
 if not __package__:
     sys.path.insert(0,str(Path(__file__).resolve().parents[3]))
 

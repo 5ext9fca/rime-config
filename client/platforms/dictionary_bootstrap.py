@@ -1,20 +1,22 @@
 """Build missing dictionaries through Rime, publish only to absent database paths."""
 import sys
 from pathlib import Path
+
 if not __package__:
     sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 import ctypes as C
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-from client.storage.snapshots import snapshots, checked
-from client.core.dictionary_format import validate_snapshot, component
+from pathlib import Path
+
+from client.core.dictionary_format import component, validate_snapshot
 from client.storage.filesystem import atomic_write, is_link
+from client.storage.snapshots import checked, snapshots
 
 
 def publish_new(source,destination):

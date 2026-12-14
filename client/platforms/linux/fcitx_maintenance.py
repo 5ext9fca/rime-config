@@ -1,15 +1,14 @@
 from client.maintenance.lock import maintenance_lock
+
 """Fcitx5 native maintenance; acknowledge only this frontend's completion events."""
-import contextlib
-import hashlib
 import os
-from pathlib import Path
 import re
 import subprocess
 import time
+from pathlib import Path
+
 from client.storage.filesystem import atomic_write
-from client.storage.config_paths import safe_path
-from client.storage.file_lock import lock_exclusive
+
 
 def call(method,*args):
     # Resolve without activation; a unique destination cannot start a replacement

@@ -36,10 +36,10 @@
 | `client/application/stages.py`、`execution.py` | 业务结果映射、阶段分派、依赖处理及结果发布 |
 |  `client/core/plans.py` | 版本化计划契约 |
 | `client/config/paths.py` | 跨平台目录发现与私有路径记忆 |
-| `client/services/service.py` | 跨平台服务入口，`definition.py` 构建持续参数和定义，`unix_service.py` 管理 systemd / launchd |
+| `client/services/service.py` | 兼容入口，`definition.py` 构建持续参数和定义，`unix_service.py` 管理 systemd / launchd |
 | `client/platforms/windows/windows_service.py`、`client/platforms/windows/windows_service.ps1` | Windows 当前用户计划任务的注册、查询、卸载与恢复 |
 | `client/platforms/windows/windows_runner.py` | pythonw 后台入口与 UTF-8 日志 |
-| `client/storage/file_lock.py`、`client/platforms/windows/windows_security.py` | 跨进程文件锁及 Windows 私有文件 ACL |
+| `client/storage/file_lock.py`、`client/storage/windows_security.py` | 跨进程文件锁及 Windows 私有文件 ACL |
 | `client/config/identity.py` | 安装 ID 和私有设备身份读取 |
 | `client/core/manifest.py`、`client/config/manifest.py` | 纯范围校验与清单读取，`core/scope.py` 保留服务端导入接口 |
 | `client/sync/cloud.py`、`transaction.py`、`commit.py` | 调度与加锁、单轮同步事务、增量提交与确认 |
@@ -287,7 +287,7 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 
 ## 自动系统服务注册
 
-入口为 `rime-sync service install|uninstall|status`，入口为 `client/services/service.py`，持续参数和服务定义位于 `client/services/definition.py`。操作用户级服务，不申请系统管理员权限。Windows 原生走当前用户计划任务分支；Ubuntu 走 Linux systemd 分支；macOS 走 launchd 分支。
+入口为 `rime-sync service install|uninstall|status`，平台分派由 `client/platforms/platform_execution.py` 负责，持续参数和服务定义位于 `client/services/definition.py`。操作用户级服务，不申请系统管理员权限。Windows 原生走当前用户计划任务分支；Ubuntu 走 Linux systemd 分支；macOS 走 launchd 分支。
 
 - Windows：`client/platforms/windows/windows_service.py` 将 JSON 载荷编码后交给 `windows_service.ps1`，通过 ScheduledTasks 注册 `rime-config-<当前用户 SID>`。Interactive 登录类型、Limited 权限、该用户登录触发，无需密码或令牌进入任务定义。采用 IgnoreNew、无执行时限、电池供电继续运行、失败每分钟重试（最多 999 次），并增加每分钟重复触发器，补偿实机中 RestartOnFailure 未触发的情况；运行中忽略新触发。原生 `pythonw.exe` 直接运行 `windows_runner.py`，在同一任务进程运行客户端并捕获 UTF-8 日志，停止任务即停止客户端。安装先离线预检查，更新前导出旧 XML；失败恢复旧定义与原运行状态，新安装失败删除新任务；无管理标记的任务拒绝覆盖及卸载。查询和卸载不依赖项目同步配置。预览不访问任务计划程序。
 - Windows 日志为 `%LOCALAPPDATA%\rime-config\logs\service.log`；启动时若超过 10 MiB 保留一个 `.1` 文件，运行中不轮转。计划任务是登录会话内的自动运行机制，不是 SCM 系统服务，用户未登录时不运行。安装成功不等于同步已成功。

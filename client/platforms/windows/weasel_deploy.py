@@ -1,15 +1,16 @@
 """Installed Weasel deployment with process logs and restored-service evidence."""
 import sys
 from pathlib import Path
+
 if not __package__:
     sys.path.insert(0,str(Path(__file__).resolve().parents[3]))
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 
 def installed_deployer():

@@ -1,5 +1,6 @@
+from client.core.dictionary_format import component, validate_snapshot
 from client.storage.filesystem import is_link
-from client.core.dictionary_format import component,validate_snapshot
+
 
 def checked(path, directory=False):
     for parent in (path, *path.parents):

@@ -1,7 +1,7 @@
 """Platform native full-sync entry points used by the shared scheduling contract."""
 import ctypes.util
-from pathlib import Path
 import time
+
 from client.config.identity import installation_id
 from client.storage.snapshots import snapshots
 
@@ -18,7 +18,8 @@ def run(platform, target, sync_dir, device, names, session, idle_seconds, idle_p
         actual=configured_sync_dir(target,library)
         from client.platforms.linux.fcitx_maintenance import run as maintain
     else:
-        from client.platforms.macos.squirrel_maintenance import sync_directory, run as squirrel
+        from client.platforms.macos.squirrel_maintenance import run as squirrel
+        from client.platforms.macos.squirrel_maintenance import sync_directory
         actual=sync_directory(target)
         def maintain(target,idle,session,operation,prepare=None,idle_provider=None):
             return squirrel(target,idle,session,operation,names,prepare=prepare,idle_provider=idle_provider)

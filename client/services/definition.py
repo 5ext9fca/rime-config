@@ -2,11 +2,10 @@
 
 import json
 import os
-from pathlib import Path
-import platform
 import plistlib
 import subprocess
 import sys
+from pathlib import Path
 
 UNIT = "rime-config.service"
 LABEL = "local.rime-config"

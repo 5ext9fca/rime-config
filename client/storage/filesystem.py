@@ -15,7 +15,7 @@ def atomic_write(path, data):
     try:
         with os.fdopen(fd, 'wb') as stream:
             if os.name == 'nt':
-                from client.platforms.windows.windows_security import protect_file
+                from client.storage.windows_security import protect_file
                 protect_file(temporary)
             stream.write(data)
             stream.flush()
@@ -35,7 +35,7 @@ def atomic_stream(path, stream, size, expected):
     try:
         with os.fdopen(fd, "wb") as out:
             if os.name == "nt":
-                from client.platforms.windows.windows_security import protect_file
+                from client.storage.windows_security import protect_file
 
                 protect_file(tmp)
             digest = hashlib.sha256()

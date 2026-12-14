@@ -1,8 +1,8 @@
 """Current-user Windows Task Scheduler registration, without shell interpolation."""
 import base64
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 
 def powershell_command(payload):

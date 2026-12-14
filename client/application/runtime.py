@@ -13,18 +13,18 @@ from client.project import configure
 def run(args):
     try:
         if args.command == "service" and args.action in ("uninstall", "status"):
-            from client.services.service import manage
+            from client.platforms.platform_execution import get_executor
 
-            return manage(args.action, args, None)
+            return get_executor().service(args.action, args, None)
         from client.config.paths import remember_target
         from client.sync.registration import initialize
 
         target, target_origin, paths_state, device_config_path = resolve_paths(args)
         prepare_policies(args, target)
         if args.command == "service":
-            from client.services.service import manage
+            from client.platforms.platform_execution import get_executor
 
-            return manage("install", args, args.config_dir, target)
+            return get_executor().service("install", args, args.config_dir, target)
         if args.command == "target":
             if not args.dry_run:
                 remember_target(paths_state, target)
