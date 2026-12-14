@@ -1,36 +1,38 @@
 name: rime-config
+x-runtime: &runtime
+  image: rime-config-app
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+  volumes:
+    - type: bind
+      source: ./settings.json
+      target: /config/settings.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../sync-manifest.json
+      target: /config/sync-manifest.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - data:/data
 services:
   app:
-    image: rime-config-app
+    <<: *runtime
     build:
       context: ..
       dockerfile: server/Dockerfile
       target: runtime
     restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=32m
-    volumes:
-      - type: bind
-        source: ./settings.json
-        target: /config/settings.json
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../sync-manifest.json
-        target: /config/sync-manifest.json
-        read_only: true
-        bind:
-          create_host_path: false
-      - data:/data
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).status == 200"]
       interval: 30s
@@ -41,35 +43,11 @@ services:
       caddy:
         aliases: [rime-sync]
   backup:
-    image: rime-config-app
+    <<: *runtime
     command: [python, -m, server, backup, watch]
     restart: unless-stopped
-    read_only: true
     network_mode: none
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     stop_grace_period: 30s
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=32m
-    volumes:
-      - type: bind
-        source: ./settings.json
-        target: /config/settings.json
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../sync-manifest.json
-        target: /config/sync-manifest.json
-        read_only: true
-        bind:
-          create_host_path: false
-      - data:/data
     depends_on:
       app:
         condition: service_healthy
@@ -80,6 +58,11 @@ services:
       start_period: 60s
       retries: 3
 
+  admin:
+    <<: *runtime
+    profiles: [admin]
+    network_mode: none
+    command: [python, -m, server, database, status]
 volumes:
   data:
 networks:

@@ -5,7 +5,7 @@ COPY server/requirements.txt /app/server/requirements.txt
 RUN pip install --no-cache-dir -r /app/server/requirements.txt \
     && mkdir /data /app/config && chown 10001:10001 /data
 COPY client/ /app/client/
-COPY server/*.py /app/server/
+COPY server/ /app/server/
 USER 10001:10001
 
 FROM base AS test
@@ -19,4 +19,4 @@ CMD ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]
 FROM base AS runtime
 ENV RIME_SETTINGS=/config/settings.json
 EXPOSE 8080
-CMD ["gunicorn", "--chdir", "/app/server", "--config", "/app/server/gunicorn.conf.py", "app:create_app()"]
+CMD ["gunicorn", "--config", "/app/server/gunicorn.conf.py", "server.app:create_app()"]

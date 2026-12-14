@@ -8,9 +8,7 @@ errorlog = '-'
 umask = 0o077
 
 # Application-owned daily logs; Docker only retains bounded bootstrap output.
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from server.shared import logs
 stream = logs.DailyLog(Path('/data/logs'), {'enabled': True, 'retention_days': 30, 'max_file_bytes': 10485760})
 logconfig_dict = {
