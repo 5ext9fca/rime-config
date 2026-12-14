@@ -31,10 +31,6 @@ class NoActivationTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('dbus-run-session') and shutil.which('gdbus'), 'Requires D-Bus tools')
     def test_absent_frontend_is_never_activated_on_isolated_bus(self):
-        try:
-            import gi
-        except ImportError:
-            self.skipTest('Requires PyGObject')
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             services = root / 'dbus-1/services'
@@ -43,19 +39,12 @@ class NoActivationTests(unittest.TestCase):
             (services / 'org.fcitx.Fcitx5.service').write_text(
                 '[D-BUS Service]\nName=org.fcitx.Fcitx5\nExec=/usr/bin/touch ' + str(marker) + '\n')
             code = '''
-from gi.repository import GLib
-from client.platforms.linux.frontend_preferences import FcitxConfig
 from client.platforms.linux.fcitx_maintenance import call
-from client.platforms.platform_execution import UnixExecutor
 import subprocess
-client = FcitxConfig()
-for operation in (lambda: client.get('fcitx://config/global'),
-                  lambda: client.set('fcitx://config/global', {}),
-                  lambda: call('State'),
-                  lambda: UnixExecutor('linux').reload_theme()):
+for operation in (lambda: call('State'),):
     try:
         operation()
-    except (GLib.Error, subprocess.CalledProcessError):
+    except subprocess.CalledProcessError:
         pass
     else:
         raise AssertionError('Absent frontend unexpectedly accepted request')

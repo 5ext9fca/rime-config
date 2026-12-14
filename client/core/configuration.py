@@ -1,28 +1,17 @@
-#!/usr/bin/env python3
-"""Apply the repository's authoritative config to a local Rime directory."""
-import argparse
+"""Back up and apply only the project-owned custom phrase file."""
 import contextlib
-from client.storage.file_lock import lock_exclusive
-import hashlib
 import json
 import os
 from pathlib import Path
-import platform
 import shutil
-import stat
-import subprocess
-import sys
-import tempfile
 import time
 import uuid
 
-from client.storage.filesystem import atomic_write, is_link
-from client.storage.config_paths import safe_path, relative_name, windows_reserved
-
+from client.storage.file_lock import lock_exclusive
+from client.storage.filesystem import atomic_write
+from client.storage.config_paths import safe_path
 from client.project import SOURCE
-
-
-
+from client.core.scope import PHRASE
 
 
 def default_target(system=None, release=None):
@@ -30,37 +19,13 @@ def default_target(system=None, release=None):
     return discover(load_paths(SOURCE.parent / 'paths.json'), platform_key(system, release))
 
 
-
-
-
-
-
-
-
-
 def snapshot(source, includes=None, allow_empty=False):
-    safe_path(source)
-    if not source.is_dir():
-        raise ValueError(f'配置源不存在: {source}')
-    result = {}
-    paths = sorted(source.rglob('*')) if includes is None else [source / name for name in includes]
-    for p in paths:
-        if includes is not None:
-            safe_path(source, p.relative_to(source).as_posix())
-            if not p.exists():
-                continue
-        if is_link(p):
-            raise ValueError(f'配置源不能包含符号链接: {p}')
-        if p.is_dir():
-            continue
-        if not p.is_file():
-            raise ValueError(f'不支持的文件类型: {p}')
-        name = p.relative_to(source).as_posix()
-        relative_name(name)
-        result[name] = p.read_bytes()
-    if not result and not allow_empty:
-        raise ValueError('配置源为空，拒绝应用以防止意外清空')
-    return result
+    if includes is not None and list(includes) != [PHRASE]:
+        raise ValueError('仅可应用 custom_phrase.txt')
+    path = safe_path(source, PHRASE)
+    if path.exists():
+        return {PHRASE: path.read_bytes()}
+    return {}
 
 
 def observe_configuration(source, target, state, includes=None, allow_empty=False):
@@ -83,8 +48,9 @@ def observe_configuration(source, target, state, includes=None, allow_empty=Fals
     managed = old.get('files', [])
     if not isinstance(managed, list) or not all(isinstance(n, str) for n in managed):
         raise ValueError('状态清单无效')
-    if includes is not None:
-        managed = [name for name in managed if name in includes]
+    managed = [name for name in managed if name == PHRASE]
+    if not files and not allow_empty:
+        managed = []
     destinations = {}
     for name in sorted(set(files) | set(managed)):
         dest = safe_path(target, name)

@@ -14,8 +14,7 @@ server/.env
 # Local endpoint settings; copy remote.json.example on first setup.
 /remote.json
 
-# Active personal configuration is managed by the sync service.
-# Keep examples in config.example/; add new manifest paths here as well.
+# Only custom_phrase.txt is synchronized. Keep legacy local files private.
 /config/default.custom.yaml
 /config/weasel.custom.yaml
 /config/squirrel.custom.yaml

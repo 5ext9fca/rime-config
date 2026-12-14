@@ -1,4 +1,4 @@
-local prefs = dofile('config.example/lua/hx_preferences.lua')
+local prefs = dofile(assert(os.getenv('RIME_TEST_PREFERENCES')))
 local function make(distribution, initially_ascii)
   local function notifier()
     local n = { callbacks = {} }

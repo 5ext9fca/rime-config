@@ -49,7 +49,7 @@ def run(args):
         if not args.dry_run:
             remember_target(paths_state, target)
         if not args.plan_json:
-            print(f'配置源: {SOURCE}\n目标: {target}（{target_origin}）', flush=True)
+            print(f'短语源: {SOURCE / "custom_phrase.txt"}\n目标: {target}（{target_origin}）', flush=True)
         if getattr(args, 'deploy_now', False):
             from client.application.deployment_test import run
             return run(args, target, state, SOURCE)

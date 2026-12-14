@@ -16,7 +16,7 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
     project_scope = load_scope(args.sync_config)
     config_scope = project_scope['configuration']
     dictionary_scope = project_scope['dictionaries']
-    scope = [name for name in config_scope['files'] if not name.startswith('fcitx5/')]
+    scope = config_scope['files']
     from client.config.automation import load as load_automation
     automation = load_automation(args.automation_config)
     if args.watch and not args.dry_run and automation['logs']['enabled']:
@@ -25,7 +25,7 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
             sys.stdout = sys.stderr = DailyLog(state / 'logs',automation['logs'])
         else:sys.stdout.policy=automation['logs']
     from client.providers.third_party import load_config, refresh, RefreshError
-    third_party_config = load_config(args.third_party_config, scope)
+    third_party_config = load_config(args.third_party_config, scope + automation['deployment']['watch_files'])
     from client.transport.http_transport import load_remote
     from client.application.cloud_sync import synchronize
     from client.transport.remote_errors import RemoteError
@@ -71,8 +71,7 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
                     native_backend='builtin' if args.native_sync_builtin else 'weasel' if args.weasel_deployer else
                     'command' if args.native_sync_all_command else
                     'legacy-command' if args.native_sync_command else 'snapshots-only',
-                    automation=automation,theme_enabled='fcitx5/theme.json' in config_scope['files'],
-                    frontend_preferences='fcitx5/input.json' in config_scope['files'])
+                    automation=automation)
     if args.plan_json:
         if plan['steps'][1]['action'] != 'skip':
             _, _, file_plan = observe_configuration(SOURCE, target, state, scope, remote_active or not scope)
@@ -101,10 +100,10 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
             print(str(exc), file=sys.stderr)
             return {'status': 'failed', 'reason': 'remote-error'}
 
-    def run_configuration():
+    def run_phrase():
         if scope:
             apply(SOURCE, target, state, args.dry_run, includes=scope, allow_empty=remote_active)
-        return {'status': 'success', 'reason': 'configuration-checked'}
+        return {'status': 'success', 'reason': 'phrase-checked'}
 
     def run_dictionaries():
         from client.application.dictionaries import exchange
@@ -122,21 +121,11 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
             print(str(exc), file=sys.stderr)
             return {'status': 'failed', 'reason': 'third-party-error'}
 
-    def run_theme():
-        from client.platforms.linux.theme import apply as apply_theme
-        from client.platforms.platform_execution import get_executor
-        try:
-            if not (SOURCE / 'fcitx5/theme.json').exists():
-                return {'status':'skipped','reason':'theme-absent-preserve-installed'}
-            outcome=apply_theme(SOURCE,state / 'theme',args.dry_run,get_executor())
-            return {'status':'success','reason':outcome}
-        except (OSError,ValueError,subprocess.SubprocessError):
-            return {'status':'failed','reason':'theme-application-failed'}
-
     def run_deployment():
         from client.maintenance.deployment import deploy
         from client.platforms.platform_execution import get_executor
-        names=(scope if config_scope['enabled'] and not args.third_party_only else []) + (third_party_config['source']['files'] if third_party_config['enabled'] else [])
+        watched = [] if args.third_party_only else automation['deployment']['watch_files']
+        names=watched + (scope if config_scope['enabled'] and not args.third_party_only else []) + (third_party_config['source']['files'] if third_party_config['enabled'] else [])
         try:
             outcome=deploy(target,names,state / 'deployment',automation['deployment'],get_executor(),args.dry_run)
             return {'status':'deferred' if outcome=='deferred' else 'success','reason':outcome}
@@ -161,18 +150,10 @@ def run_cycle(args,target,state,device_config_path,force_refresh,force_remote,re
         atomic_write(safe_path(state, 'workflow-plan.json'), dumps(plan).encode())
     def publish(report):
         atomic_write(safe_path(state, 'workflow-result.json'), json.dumps(report, ensure_ascii=False, indent=2).encode())
-    def run_preferences():
-        from client.platforms.linux.frontend_preferences import apply as apply_preferences
-        try:
-            outcome=apply_preferences(SOURCE,state/'frontend-preferences',args.dry_run)
-            return {'status':'success','reason':outcome}
-        except Exception:
-            return {'status':'failed','reason':'frontend-preferences-failed'}
-    handlers = {'remote-sync': run_remote, 'configuration-apply': run_configuration,
+    handlers = {'remote-sync': run_remote, 'phrase-apply': run_phrase,
                                     'dictionary-exchange': run_dictionaries, 'third-party-refresh': run_third_party,
-                                    'theme-apply':run_theme,'frontend-deploy':run_deployment,'log-cleanup':run_log_cleanup,
+                                    'frontend-deploy':run_deployment,'log-cleanup':run_log_cleanup,
                                     'backup-cleanup':run_backup_cleanup}
-    if plan['version']==4:handlers['frontend-preferences']=run_preferences
     result=execute_workflow(plan,handlers,publish=None if args.dry_run else publish)
     if not remote_active and not args.third_party_only and dictionary_scope['enabled'] and dictionary_scope['names'] and not args.dictionary_store:
         print('个人词典范围已启用，但未配置服务端或 --dictionary-store；本轮不交换或应用个人词典。', flush=True)

@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from server import credentials, database, scopes, backups
-from client.core.scope import load_scope
+from client.core.scope import load_scope, phrase_files
 from client.core.dictionary_format import component, validate_snapshot
 
 
@@ -76,7 +76,7 @@ def create_app(settings_path=None):
 
     def transact(device, patch=None):
         scope = load_scope(scope_path)
-        configs = set(scope['configuration']['files']) if scope['configuration']['enabled'] else set()
+        configs = set(phrase_files(scope))
         with closing(sqlite3.connect(db_path, timeout=20)) as db, db:
             db.execute('BEGIN IMMEDIATE' if patch is not None else 'BEGIN')
             if auto_expand and scope['dictionaries']['enabled']:

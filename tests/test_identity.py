@@ -92,7 +92,7 @@ class IdentityTests(unittest.TestCase):
         argv = ['sync.py', '--device-config', str(self.path), '--remote-config', str(remote_path),
                 '--state-dir', str(self.root / 'state'), '--dry-run']
         with patch.object(sys, 'argv', argv), patch.object(remote, 'synchronize', return_value='planned') as synchronize, \
-             patch('client.application.workflow.apply') as apply, patch('client.providers.third_party.refresh'), patch('client.platforms.linux.theme.apply', return_value='planned'), contextlib.redirect_stdout(io.StringIO()):
+             patch('client.application.workflow.apply') as apply, patch('client.providers.third_party.refresh'), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(), 0)
             args = synchronize.call_args.args
             self.assertEqual(args[0]['token'], self.token)

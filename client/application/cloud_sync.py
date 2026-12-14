@@ -26,8 +26,31 @@ from client.storage.config_paths import safe_path
 
 from client.transport.remote_errors import RemoteError, RevisionChanged
 from client.transport.http_transport import request, load_remote
+from client.core.scope import PHRASE, phrase_files
 from client.core.merge import merge_file, MergeConflict
 from client.transport.wire import encode, decode
+
+
+def check_revision(remote, baseline, pending):
+    floor = max(baseline.get('revision', 0), pending.get('base_revision', 0))
+    if type(remote['revision']) is not int or remote['revision'] < floor:
+        raise RemoteError('服务端版本回退，请检查数据库恢复记录')
+
+
+def confirm_snapshot(name, data, current, base, pending, revision):
+    """Only remember a GET that matches an independently known snapshot."""
+    previous = pending.get('confirmed_dictionaries', {}).get(name, {})
+    digest = hashlib.sha256(data).hexdigest()
+    candidate = pending.get('dictionaries', {}).get(name)
+    value = encode(data)
+    if current is None and candidate is not None and candidate != value:
+        raise RemoteError(f'词典 {name} 本地快照缺失，待上传内容与远端不同，请核对备份后恢复')
+    if (current is not None and current != data and value not in (base, candidate)
+            and not (previous.get('sha256') == digest and 0 <= previous['revision'] <= revision)):
+        raise RemoteError(f'词典 {name} 快照分叉，远端内容未知，保留双方；请核对设备 ID 和原生同步前备份')
+    return {'sha256': digest, 'revision': revision}
+
+
 def synchronize(config, scope, source, sync_dir, device, state, command=None,
                 dry_run=False, transport=request, now=None, force=False, resolve=None, native=None):
     if not config['enabled']:
@@ -40,7 +63,7 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
     safe_path(source)
     checked(sync_dir, directory=True)
     safe_path(state)
-    files = scope['configuration']['files'] if scope['configuration']['enabled'] else []
+    files = phrase_files(scope)
     names = scope['dictionaries']['names'] if scope['dictionaries']['enabled'] else []
     if not files and not names:
         return 'disabled'
@@ -60,6 +83,8 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
         baseline = json.loads(baseline_path.read_text(encoding='utf-8')) if baseline_path.exists() else {}
         pending_path = safe_path(state, 'pending.json')
         pending = json.loads(pending_path.read_text(encoding='utf-8')) if pending_path.exists() else {}
+        if set(pending.get('configuration', {})) - {PHRASE}:
+            raise RemoteError('旧个人配置仍有未确认提交，请先核对并归档，已保留同步状态')
         binding = [config['url'], device, str(source), str(sync_dir)]
         if pending and pending.get('binding') != binding:
             raise RemoteError('未完成提交属于其他服务或设备，请使用独立状态目录')
@@ -73,24 +98,24 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
                 raise RemoteError('未完成提交属于其他用户，请使用独立状态目录')
             if baseline and remote['user'] != baseline['user']:
                 raise RemoteError('服务端用户已变化，请使用独立状态目录')
-            if type(remote['revision']) is not int or remote['revision'] < baseline.get('revision', 0):
-                raise RemoteError('服务端版本回退，请检查数据库恢复记录')
+            check_revision(remote, baseline, pending)
             allowed = remote['scope']
             if (names and config.get('auto_expand_dictionaries') and allowed['dictionaries']['enabled']
                     and not set(names) <= set(allowed['dictionaries']['names'])):
                 expansion=dict(config,url=config['url'].removesuffix('/state')+'/scope/dictionaries')
                 transport(expansion,'POST',{'names':names})
                 remote=transport(config,'GET')
-                if remote['device']!=device or (baseline and remote['user']!=baseline['user']):
+                if remote['device']!=device or any(x and remote['user'] != x['user'] for x in (baseline, pending)):
                     raise RemoteError('Identity changed during scope expansion')
+                check_revision(remote, baseline, pending)
                 allowed=remote['scope']
             if files and (not allowed['configuration']['enabled'] or not set(files) <= set(allowed['configuration']['files'])):
-                raise RemoteError('客户端配置范围超出服务端清单')
+                raise RemoteError('服务端未授权自定义短语')
             if names and (not allowed['dictionaries']['enabled'] or not set(names) <= set(allowed['dictionaries']['names'])):
                 missing = sorted(set(names) - set(allowed['dictionaries']['names']))
                 raise RemoteError('客户端词典范围超出服务端清单，请启用并对齐服务端范围: ' + ', '.join(missing))
             local, merged, updates, conflicts = {}, {}, {}, {}
-            base = baseline.get('configuration', {})
+            base = {k: v for k, v in baseline.get('configuration', {}).items() if k == PHRASE}
             for name in files:
                 path = safe_path(source, name)
                 local[name] = encode(path.read_bytes()) if path.exists() else None
@@ -118,14 +143,16 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
                 conflict_path = safe_path(state, 'conflicts.json')
                 atomic_write(conflict_path, json.dumps({'revision': remote['revision'], 'files': conflicts}, indent=2).encode())
                 if resolve not in ('local', 'remote'):
-                    raise RemoteError(f'配置冲突，双方 Base64 内容已保留: {conflict_path}；检查后使用 --resolve-conflicts local 或 remote')
-                print(f'按显式选择解决 {len(conflicts)} 个配置冲突: {resolve}', flush=True)
+                    raise RemoteError(f'短语冲突，双方 Base64 内容已保留: {conflict_path}；检查后使用 --resolve-conflicts local 或 remote')
+                print(f'按显式选择解决 {len(conflicts)} 个短语冲突: {resolve}', flush=True)
             # All config conflicts are detected before native commands or uploads.
             with tempfile.TemporaryDirectory(prefix='incoming-', dir=state) as temp:
                 store = Path(temp)
                 own_before = snapshots(sync_dir, [device], names) if names else {}
                 own_base = baseline.get('dictionaries', {})
                 remote_own = remote['dictionaries'].get(device, {})
+                confirmed = dict(pending.get('confirmed_dictionaries', {}))
+                candidates = dict(pending.get('dictionaries', {}))
                 for owner, dictionaries in remote['dictionaries'].items():
                     component(owner)
                     for name, value in dictionaries.items():
@@ -136,13 +163,23 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
                         if owner == device:
                             path_key = f'{device}/{name}.userdb.txt'
                             current = own_before.get(path_key)
-                            if current is not None and encode(current) != value and value != own_base.get(name) and value != pending.get('dictionaries', {}).get(name):
-                                raise RemoteError('本设备服务端词典与本地快照分叉，保留双方；请检查设备 ID 是否复用')
+                            proof = confirm_snapshot(name, data, current, own_base.get(name), pending, remote['revision'])
+                            if value != own_base.get(name):
+                                confirmed[name] = proof
+                            else:
+                                confirmed.pop(name, None)
                             if current is None:
                                 # Restore a lost local snapshot without touching a live database.
                                 atomic_write(checked(sync_dir / path_key), data)
                         else:
                             atomic_write(store / owner / (name + '.userdb.txt'), data)
+                # Native export may replace the only local copy of a confirmed
+                # intermediate version. Keep its proof across subsequent PATCHes.
+                journal = {'binding': binding, 'user': remote['user'], 'base_revision': remote['revision'],
+                           'configuration': pending.get('configuration', {}), 'dictionaries': candidates,
+                           'confirmed_dictionaries': confirmed}
+                if confirmed and journal != pending:
+                    atomic_write(pending_path, json.dumps(journal, indent=2).encode())
                 if names:
                     exchange(sync_dir, store, device, state / 'dictionary-apply', command=command, names=names, native=native)
                 outgoing = snapshots(sync_dir, [device], names) if names and (not native or native.publish_allowed) else {}
@@ -150,8 +187,15 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
                 dictionary_updates = {name: value for name, value in dictionary_updates.items() if remote_own.get(name) != value}
                 payload = {'base_revision': remote['revision'], 'configuration': updates, 'dictionaries': dictionary_updates}
                 if updates or dictionary_updates:
-                    atomic_write(pending_path, json.dumps({'binding': binding, 'user': remote['user'], **payload}, indent=2).encode())
+                    candidates.update(dictionary_updates)
+                    journal['configuration'] = updates
+                    atomic_write(pending_path, json.dumps(journal, indent=2).encode())
                     acknowledged = transport(config, 'PATCH', payload)
+                    check_revision(acknowledged, baseline, journal)
+                    if (acknowledged['user'] != remote['user'] or acknowledged['device'] != device
+                            or any(acknowledged['dictionaries'].get(device, {}).get(k) != v
+                                   for k, v in dictionary_updates.items())):
+                        raise RemoteError('服务端未确认本设备词典提交，保留待确认状态')
                 else:
                     acknowledged = remote
             # Do not overwrite edits made while the HTTPS/native operations ran.
@@ -189,12 +233,20 @@ def synchronize(config, scope, source, sync_dir, device, state, command=None,
                     else:
                         atomic_write(path, decode(local[name]))
                 raise
-            pending_path.unlink(missing_ok=True)
+            for snapshot_path in outgoing:
+                name = Path(snapshot_path).name.removesuffix('.userdb.txt')
+                candidates.pop(name, None)
+                confirmed.pop(name, None)
+            if candidates or confirmed:
+                journal['configuration'] = {}
+                atomic_write(pending_path, json.dumps(journal, indent=2).encode())
+            else:
+                pending_path.unlink(missing_ok=True)
             schedule = {'key': key, 'next_attempt': now + config['interval_seconds']}
             atomic_write(schedule_path, json.dumps(schedule).encode())
             from client.maintenance.backup_retention import completed as complete_backup
             complete_backup(session)
-            print(f'服务端同步完成，版本 {acknowledged["revision"]}；配置合并写入 config/。', flush=True)
+            print(f'服务端同步完成，版本 {acknowledged["revision"]}；短语与词典按启用范围处理。', flush=True)
             return 'synced'
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, RemoteError) as exc:
             atomic_write(schedule_path, json.dumps({'key': key, 'next_attempt': now + config['retry_seconds'], 'error': True}).encode())

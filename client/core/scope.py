@@ -6,6 +6,14 @@ from client.storage.config_paths import relative_name
 from client.core.dictionary_format import component
 
 
+PHRASE = 'custom_phrase.txt'
+
+
+def phrase_files(scope):
+    part = scope['configuration']
+    return [PHRASE] if part['enabled'] and PHRASE in part['files'] else []
+
+
 def load_scope(path):
     value = json.loads(Path(path).read_text(encoding='utf-8'))
     if not isinstance(value, dict) or set(value) != {'version', 'configuration', 'dictionaries'}:
@@ -33,4 +41,6 @@ def load_scope(path):
                 component(name)
                 if '.userdb' in name.casefold():
                     raise ValueError('词典名称不应包含 .userdb 后缀')
+    # Legacy v1 manifests may list other files. Never authorize them.
+    value['configuration']['files'] = [n for n in value['configuration']['files'] if n == PHRASE]
     return value

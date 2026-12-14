@@ -9,8 +9,8 @@ import unittest
 class PreferenceTests(unittest.TestCase):
     def test_lua_input_behavior(self):
         root = Path(__file__).resolve().parents[1]
-        if not (root / 'config.example/lua/hx_preferences.lua').exists():
-            self.skipTest('Personal assets are excluded from the server image')
+        if not os.environ.get('RIME_TEST_PREFERENCES'):
+            self.skipTest('Set RIME_TEST_PREFERENCES to an external Lua processor')
         # Weasel's rime.dll exports its bundled Lua API; opt in without assuming
         # an installation path or installing another runtime on Windows.
         candidates = [os.environ.get('RIME_TEST_DLL'), ctypes.util.find_library('lua5.4'), ctypes.util.find_library('lua5.3'), '/usr/lib64/liblua-5.4.so']

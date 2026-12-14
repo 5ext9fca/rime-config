@@ -1,11 +1,25 @@
 {
   "version": 1,
-  "linux_theme": true,
   "deployment": {
     "enabled": true,
     "idle_seconds": 30,
     "retry_seconds": 900,
-    "commands": {}
+    "commands": {},
+    "watch_files": [
+      "default.custom.yaml",
+      "weasel.custom.yaml",
+      "squirrel.custom.yaml",
+      "rime_ice.custom.yaml",
+      "luna_quanpin.custom.yaml",
+      "lua/hx_preferences.lua",
+      "melt_eng.schema.yaml",
+      "radical_pinyin.schema.yaml",
+      "melt_eng.custom.yaml",
+      "radical_pinyin.custom.yaml",
+      "hx_english_algebra.yaml",
+      "grammar.yaml",
+      "fcitx5.custom.yaml"
+    ]
   },
   "logs": {
     "enabled": true,

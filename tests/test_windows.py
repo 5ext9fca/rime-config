@@ -15,15 +15,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import client.storage.file_lock as file_lock
 import client.config.paths as paths
 import client.services.service as service
-import client.core.configuration as sync
+import client.storage.config_paths as sync
+from client.storage.filesystem import atomic_write
 import client.cli as cli
 import client.application.runtime as runtime
 import client.platforms.windows.windows_service as windows_service
 
 
 class PortableWindowsTests(unittest.TestCase):
-    @unittest.skipUnless((Path(__file__).resolve().parents[1]/'config/default.custom.yaml').exists(),
-                         'Personal configuration excluded from server image')
     def test_runner_imports_new_entry_from_unrelated_working_directory(self):
         # The runner's import and argv forwarding do not require pythonw or
         # Task Scheduler, so exercise them on every host instead of skipping.
@@ -43,7 +42,7 @@ class PortableWindowsTests(unittest.TestCase):
                 capture_output=True,text=True,timeout=30)
             log=(root/'rime-config/logs/service.log').read_text(encoding='utf-8')
             self.assertEqual(result.returncode,0,log+result.stderr)
-            self.assertIn('配置源:',log)
+            self.assertIn('短语源:',log)
             self.assertFalse((root/'state').exists())
             self.assertFalse((root/'paths.local.json').exists())
             self.assertEqual(list(target.iterdir()),[])
@@ -161,7 +160,7 @@ class NativeWindowsTests(unittest.TestCase):
                                     env={**os.environ, 'LOCALAPPDATA': tmp}, timeout=30)
             self.assertEqual(result.returncode, 0)
             log = (root / 'rime-config/logs/service.log').read_text(encoding='utf-8')
-            self.assertIn('配置源:', log)
+            self.assertIn('短语源:', log)
             self.assertIn('中文 Rime', log)
             self.assertFalse((root / 'paths.local.json').exists())
             self.assertFalse((root / 'state').exists())
@@ -230,7 +229,7 @@ function Get-ScheduledTaskInfo { [pscustomobject]@{LastTaskResult=0} }
     def test_utf8_atomic_file_has_protected_acl(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / '中文.json'
-            sync.atomic_write(path, '中文'.encode('utf-8'))
+            atomic_write(path, '中文'.encode('utf-8'))
             self.assertEqual(path.read_text(encoding='utf-8'), '中文')
             command = "$ErrorActionPreference='Stop'; $a=[IO.File]::GetAccessControl($env:RIME_TEST_FILE); $a.AreAccessRulesProtected; $a.Access | ForEach-Object { $_.IsInherited }"
             result = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command],

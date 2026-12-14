@@ -40,11 +40,6 @@ class UnixExecutor:
             raise ValueError('原生命令未提供本轮全部词典完成凭据')
         return evidence
 
-    def reload_theme(self):
-        if self.platform!='linux':raise ValueError('Fcitx5 theme applies only to native Linux')
-        from client.platforms.linux.fcitx_maintenance import call
-        call('ReloadAddonConfig','classicui')
-
     def deploy(self, target, policy, session, immediate=False):
         from client.maintenance.deployment import execute_platform
         provider = self.idle_provider

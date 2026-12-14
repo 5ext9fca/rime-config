@@ -21,7 +21,7 @@ from test_server_remote import ServerFixture
 import client.application.cloud_sync as remote
 import client.transport.http_transport as http_transport
 import client.providers.token_refresh as token_refresh
-import client.platforms.linux.theme as theme
+
 import client.maintenance.deployment as deployment
 import client.maintenance.logs as logs
 import client.core.plans as plans
@@ -96,29 +96,6 @@ class AutomationTests(unittest.TestCase):
         with closing(sqlite3.connect(new)) as db, db:self.assertEqual(db.execute('SELECT value FROM payload').fetchone()[0],'protected')
         backups.backups(database,policy,now=time.time());self.assertEqual(len(list(folder.glob('auto-*.sqlite3'))),3)
 
-    def bundle(self):
-        image=b'\x89PNG\r\n\x1a\n'+b'\0'*8+struct.pack('>II',24,24)
-        value={'version':1,'settings':{k:'True' for k in theme.OPTIONS},'files':{}}
-        value['settings'].update(Theme='hx-light',DarkTheme='hx-dark',Font='Sans 14')
-        for n in theme.FILES:value['files'][n]=base64.b64encode(b'[InputPanel/Background]\nImage=panel.png\n' if n.endswith('.conf') else image).decode()
-        source=self.root/'source';(source/'fcitx5').mkdir(parents=True)
-        (source/theme.BUNDLE).write_text(json.dumps(value));return source,value
-
-    def test_theme_preview_rollback_preserve_and_repeat(self):
-        source,value=self.bundle();state=self.root/'state';config=self.root/'config';data=self.root/'data'
-        dest=config/'fcitx5/conf/classicui.conf';dest.parent.mkdir(parents=True);dest.write_text('Unrelated=keep\nFont=Old 10\n')
-        executor=Mock();executor.reload_theme.side_effect=OSError('D-Bus unavailable')
-        kwargs=dict(config_home=config,data_home=data,executor=executor)
-        self.assertEqual(theme.apply(source,state,True,**kwargs),'planned');self.assertFalse(state.exists())
-        with self.assertRaises(OSError):theme.apply(source,state,**kwargs)
-        self.assertEqual(dest.read_text(),'Unrelated=keep\nFont=Old 10\n')
-        executor.reload_theme.side_effect=None
-        self.assertEqual(theme.apply(source,state,**kwargs),'applied')
-        self.assertIn('Unrelated=keep',dest.read_text());self.assertIn('Font=Sans 14',dest.read_text())
-        self.assertEqual(theme.apply(source,state,**kwargs),'unchanged')
-        value['files']['../escape']=value['files']['hx-light/panel.png']
-        with self.assertRaises(ValueError):theme.decode(json.dumps(value))
-
     def test_deploy_retry_durable_and_no_duplicate_success(self):
         target=self.root/'rime';target.mkdir();(target/'a.yaml').write_text('a')
         state=self.root/'state';policy={'enabled':True,'retry_seconds':100,'idle_seconds':30,'commands':{}}
@@ -165,14 +142,14 @@ class AutomationTests(unittest.TestCase):
         except OSError:pass
         self.assertEqual(logs.clean(self.root,policy),1);self.assertTrue(keep.exists());self.assertTrue(log.path.exists())
 
-    def test_workflow_v2_rejects_missing_stage_and_orders_deploy(self):
+    def test_workflow_v5_rejects_missing_stage_and_orders_deploy(self):
         auto={'linux_theme':True,'deployment':{'enabled':True},'logs':{'enabled':True}}
-        plan=plans.workflow('linux',remote=True,configuration=True,dictionaries=True,store=False,third_party=True,automation=auto,theme_enabled=True)
-        self.assertEqual(plan['version'],2)
-        handlers={k:Mock(return_value={'status':'success','reason':'ok'}) for k in plans.STAGES_V2}
+        plan=plans.workflow('linux',remote=True,configuration=True,dictionaries=True,store=False,third_party=True,automation=auto)
+        self.assertEqual(plan['version'],5)
+        handlers={k:Mock(return_value={'status':'success','reason':'ok'}) for k in plans.STAGES_V5}
         handlers['remote-sync'].return_value={'status':'failed','reason':'offline'}
         result=plans.execute_workflow(plan,handlers)
-        handlers['theme-apply'].assert_not_called();handlers['frontend-deploy'].assert_not_called();handlers['log-cleanup'].assert_called_once()
+        handlers['frontend-deploy'].assert_called_once();handlers['log-cleanup'].assert_called_once()
         plan['steps'].pop()
         with self.assertRaises(ValueError):plans.validate(plan)
 

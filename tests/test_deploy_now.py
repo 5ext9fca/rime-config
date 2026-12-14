@@ -23,10 +23,10 @@ class DeployNowTests(unittest.TestCase):
         self.source = self.root / 'source'; self.source.mkdir()
         self.target = self.root / 'target'; self.target.mkdir()
         self.state = self.root / 'state'
-        (self.source / 'a.yaml').write_text('new')
-        (self.target / 'a.yaml').write_text('old')
+        (self.source / 'custom_phrase.txt').write_text('new')
+        (self.target / 'custom_phrase.txt').write_text('old')
         scope = self.root / 'scope.json'
-        scope.write_text(json.dumps({'version': 1, 'configuration': {'enabled': True, 'files': ['a.yaml']},
+        scope.write_text(json.dumps({'version': 1, 'configuration': {'enabled': True, 'files': ['custom_phrase.txt']},
                                     'dictionaries': {'enabled': False, 'names': []}}))
         self.args = SimpleNamespace(sync_config=scope, third_party_config=ROOT/'third-party.json',
                                     automation_config=ROOT/'automation.json', dry_run=False)
@@ -36,7 +36,7 @@ class DeployNowTests(unittest.TestCase):
         with patch('client.application.deployment_test.get_executor', side_effect=AssertionError('native access')):
             self.assertEqual(run(self.args, self.target, self.state, self.source), 0)
         self.assertFalse(self.state.exists())
-        self.assertEqual((self.target/'a.yaml').read_text(), 'old')
+        self.assertEqual((self.target/'custom_phrase.txt').read_text(), 'old')
 
     def test_backups_force_repeat_and_no_network_or_dictionary_state(self):
         executor = Mock(); executor.deploy.return_value = {'status': 'success'}
@@ -46,8 +46,8 @@ class DeployNowTests(unittest.TestCase):
                 self.assertEqual(run(self.args, self.target, self.state, self.source), 0)
         self.assertEqual(executor.deploy.call_count, 2)
         self.assertEqual(executor.deploy.call_args.kwargs, {'immediate': True})
-        self.assertEqual((self.target/'a.yaml').read_text(), 'new')
-        self.assertTrue(any(p.read_text() == 'old' for p in self.state.glob('backups/*/files/a.yaml')))
+        self.assertEqual((self.target/'custom_phrase.txt').read_text(), 'new')
+        self.assertTrue(any(p.read_text() == 'old' for p in self.state.glob('backups/*/files/custom_phrase.txt')))
         self.assertFalse((self.state/'native-all').exists())
         self.assertFalse((self.state/'remote').exists())
 

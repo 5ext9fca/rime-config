@@ -5,7 +5,7 @@ from pathlib import Path
 
 def load(path):
     config=json.loads(Path(path).read_text())
-    if not {'version','linux_theme','deployment','logs'} <= set(config) or set(config)-{'version','linux_theme','deployment','logs','backups'} or type(config['version']) is not int or config['version']!=1 or type(config['linux_theme']) is not bool:
+    if not {'version','deployment','logs'} <= set(config) or set(config)-{'version','linux_theme','deployment','logs','backups'} or type(config['version']) is not int or config['version']!=1:
         raise ValueError('Invalid automation configuration')
     from client.maintenance.backup_retention import DEFAULT
     config.setdefault('backups',dict(DEFAULT))
@@ -14,7 +14,15 @@ def load(path):
             or any(type(backups[k]) is not int or backups[k]<1 for k in ('retention_days','keep_minimum','interval_seconds'))):
         raise ValueError('Invalid backup retention policy')
     deploy=config['deployment'];logs=config['logs']
-    if set(deploy)!={'enabled','idle_seconds','retry_seconds','commands'} or set(logs)!={'enabled','retention_days','max_file_bytes'}:
+    from client.storage.config_paths import relative_name
+    files = deploy.setdefault('watch_files', [])
+    if not isinstance(files, list) or not all(isinstance(n, str) for n in files):
+        raise ValueError('Invalid deployment watch list')
+    for name in files:
+        relative_name(name.casefold())
+        if not name.endswith(('.yaml', '.lua')) or any(c in name for c in '*?[]'):
+            raise ValueError('Only explicit YAML and Lua resources may be watched')
+    if set(deploy)!={'enabled','idle_seconds','retry_seconds','commands','watch_files'} or set(logs)!={'enabled','retention_days','max_file_bytes'}:
         raise ValueError('Invalid maintenance policy')
     if type(deploy['enabled']) is not bool or type(logs['enabled']) is not bool:raise ValueError('Invalid enabled flag')
     for key in ('idle_seconds','retry_seconds'):

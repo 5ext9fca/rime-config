@@ -20,7 +20,7 @@ class ScopeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.path = self.root / 'scope.json'
-        self.data = {'version': 1, 'configuration': {'enabled': True, 'files': ['default.custom.yaml']},
+        self.data = {'version': 1, 'configuration': {'enabled': True, 'files': ['custom_phrase.txt']},
                      'dictionaries': {'enabled': True, 'names': ['rime_ice']}}
         self.save()
 
@@ -75,10 +75,14 @@ class ScopeTests(unittest.TestCase):
             else:
                 raise KeyboardInterrupt
         with patch.object(sys, 'argv', argv), patch('client.application.workflow.apply') as apply, \
+             patch('client.maintenance.deployment.deploy', return_value='unchanged') as deploy, \
              patch('client.application.dictionaries.exchange') as exchange, patch.object(runtime.time, 'sleep', side_effect=sleep), \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(), 0)
+            self.assertEqual(deploy.call_count, 2)
+            self.assertIn('default.custom.yaml', deploy.call_args.args[1])
+            self.assertNotIn('custom_phrase.txt', deploy.call_args.args[1])
             apply.assert_called_once()
-            self.assertEqual(apply.call_args.kwargs['includes'], ['default.custom.yaml'])
+            self.assertEqual(apply.call_args.kwargs['includes'], ['custom_phrase.txt'])
             exchange.assert_called_once()
             self.assertEqual(exchange.call_args.kwargs['names'], ['rime_ice'])

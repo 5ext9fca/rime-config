@@ -35,30 +35,30 @@ class PlanTests(unittest.TestCase):
             self.assertNotIn('new',plans.dumps(files))  # contents never enter a plan
 
     def test_unknown_contracts_rejected_before_dispatch(self):
-        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES}
+        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V5}
         cases=[]
         for field,value in [('version',2),('version',True),('kind','unknown'),('platform','unknown'),('platform','wsl')]:
             plan=self.workflow();plan[field]=value;cases.append(plan)
         plan=self.workflow();plan['steps'][0]['action']='shell';cases.append(plan)
-        plan=self.workflow();plan['steps'][0]['requires']=['configuration-apply'];cases.append(plan)
+        plan=self.workflow();plan['steps'][0]['requires']=['phrase-apply'];cases.append(plan)
         plan=self.workflow();plan['steps'][0]['extra']='bad';cases.append(plan)
         for plan in cases:
             with self.assertRaises(ValueError):plans.execute_workflow(plan,handlers)
         for handler in handlers.values():handler.assert_not_called()
 
     def test_dependency_failure_does_not_block_independent_refresh(self):
-        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES}
+        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V5}
         handlers['remote-sync'].return_value={'status':'failed','reason':'network'}
         result=plans.execute_workflow(self.workflow(),handlers)
-        handlers['configuration-apply'].assert_not_called()
+        handlers['phrase-apply'].assert_not_called()
         handlers['third-party-refresh'].assert_called_once()
         self.assertEqual(result['steps'][1]['status'],'blocked')
         self.assertEqual(result['steps'][2]['status'],'skipped')
 
     def test_report_marks_aborted_run_instead_of_old_success(self):
         published=[]
-        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES}
-        handlers['configuration-apply'].side_effect=OSError('simulated')
+        handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V5}
+        handlers['phrase-apply'].side_effect=OSError('simulated')
         with self.assertRaises(OSError):plans.execute_workflow(self.workflow(),handlers,publish=lambda r:published.append(copy.deepcopy(r)))
         self.assertEqual(published[0]['steps'][0]['status'],'pending')
         self.assertEqual(published[-1]['steps'][1]['status'],'failed')
@@ -81,12 +81,12 @@ class PlanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);source=root/'source';target=root/'target';state=root/'state'
             source.mkdir();target.mkdir()
-            (source/'a.yaml').write_text('new');(target/'a.yaml').write_text('old')
+            (source/'custom_phrase.txt').write_text('new');(target/'custom_phrase.txt').write_text('old')
             _,_,plan=sync.observe_configuration(source,target,state)
             self.assertFalse(state.exists())
-            (target/'a.yaml').write_text('concurrent edit')
+            (target/'custom_phrase.txt').write_text('concurrent edit')
             with self.assertRaises(ValueError):sync.recheck_configuration(plan,source,target)
-            self.assertEqual((target/'a.yaml').read_text(),'concurrent edit')
+            self.assertEqual((target/'custom_phrase.txt').read_text(),'concurrent edit')
             bad=copy.deepcopy(plan);bad['steps'][0]['action']='delete'
             with self.assertRaises(ValueError):plans.validate(bad)
 
@@ -99,7 +99,7 @@ class PlanTests(unittest.TestCase):
             remote=root/'remote.json'
             remote.write_text(json.dumps({'enabled':True,'url':'https://invalid.test/rime/v1/state','interval_seconds':60,'retry_seconds':30,'timeout_seconds':1}))
             manifest=root/'manifest.json'
-            manifest.write_text(json.dumps({'version':1,'configuration':{'enabled':True,'files':['weasel.custom.yaml']},
+            manifest.write_text(json.dumps({'version':1,'configuration':{'enabled':True,'files':['custom_phrase.txt']},
                                             'dictionaries':{'enabled':True,'names':['old']}}))
             (target/'new.userdb').mkdir()
             cmd=[sys.executable,str(ROOT/'rime.py'),'--plan-json','--target',str(target),

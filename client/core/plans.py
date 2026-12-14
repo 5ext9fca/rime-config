@@ -13,10 +13,8 @@ ACTIONS = {
     'native-plan': {'execute', 'defer', 'skip', 'observe'},
     'workflow-plan': {'evaluate', 'skip'},
 }
-STAGES = ('remote-sync', 'configuration-apply', 'dictionary-exchange', 'third-party-refresh')
-STAGES_V2 = STAGES + ('theme-apply','frontend-deploy','log-cleanup')
-STAGES_V3 = STAGES_V2 + ('backup-cleanup',)
-STAGES_V4 = STAGES_V3[:5]+('frontend-preferences',)+STAGES_V3[5:]
+STAGES = ('remote-sync', 'phrase-apply', 'dictionary-exchange', 'third-party-refresh')
+STAGES_V5 = STAGES + ('frontend-deploy', 'log-cleanup', 'backup-cleanup')
 
 
 def step(identifier, action, reason, details=None, requires=()):
@@ -25,7 +23,7 @@ def step(identifier, action, reason, details=None, requires=()):
 
 
 def envelope(kind, platform, steps):
-    value = dict(kind=kind, version=1, platform=platform, steps=steps)
+    value = dict(kind=kind, version=5 if kind == "workflow-plan" else 1, platform=platform, steps=steps)
     validate(value, kind)
     return value
 
@@ -33,7 +31,7 @@ def envelope(kind, platform, steps):
 def validate(value, kind=None):
     if (not isinstance(value, dict) or set(value) != FIELDS or not isinstance(value['kind'], str) or value['kind'] not in KINDS
             or (kind and value['kind'] != kind) or type(value['version']) is not int
-            or value['version'] not in (1,2,3,4) or (value['version']!=1 and value['kind']!='workflow-plan') or not isinstance(value['platform'], str) or value['platform'] not in PLATFORMS
+            or value['version'] != (5 if value['kind']=='workflow-plan' else 1) or not isinstance(value['platform'], str) or value['platform'] not in PLATFORMS
             or not isinstance(value['steps'], list)):
         raise ValueError('不支持的计划类型、版本、平台或字段')
     seen = set()
@@ -60,7 +58,7 @@ def validate(value, kind=None):
             stamp = details.get('last_success_at')
             if set(details) != {'last_success_at'} or type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0:
                 raise ValueError('原生计划成功时间无效')
-    if value['kind'] == 'workflow-plan' and tuple(i['id'] for i in value['steps']) != ({1:STAGES,2:STAGES_V2,3:STAGES_V3,4:STAGES_V4}[value['version']]):
+    if value['kind'] == 'workflow-plan' and tuple(i['id'] for i in value['steps']) != STAGES_V5:
         raise ValueError('工作流阶段必须符合固定顺序')
     if value['kind'] == 'native-plan' and (len(value['steps']) != 1 or value['steps'][0]['id'] != 'native-sync'):
         raise ValueError('原生计划必须只有一个全量同步动作')
@@ -106,8 +104,22 @@ def maintenance(platform, policy, schedule, fingerprint, now, idle=None):
                     {'last_success_at': schedule.get('last_success', 0)})])
 
 
+def maintenance_steps(automation, phrase, third_party, third_party_only):
+    policy = automation or {}
+    deployment = policy.get('deployment', {})
+    backups = policy.get('backups', {})
+    resources = phrase or third_party or (not third_party_only and deployment.get('watch_files'))
+    return [
+        step('frontend-deploy', 'evaluate' if deployment.get('enabled') and resources else 'skip',
+             'changed-resources-idle-and-receipt', requires=['third-party-refresh']),
+        step('log-cleanup', 'evaluate' if policy.get('logs', {}).get('enabled') else 'skip', 'managed-logs-only'),
+        step('backup-cleanup', 'evaluate' if backups.get('enabled') else 'skip',
+             'completed-managed-backups-only', dict(backups)),
+    ]
+
+
 def workflow(platform, *, remote, configuration, dictionaries, store, third_party,
-             third_party_only=False, native_backend='snapshots-only', automation=None, theme_enabled=False, frontend_preferences=False):
+             third_party_only=False, native_backend='snapshots-only', automation=None):
     remote = remote and not third_party_only
     config = configuration and not third_party_only
     exchange = dictionaries and store and not remote and not third_party_only
@@ -115,7 +127,7 @@ def workflow(platform, *, remote, configuration, dictionaries, store, third_part
         step('remote-sync', 'evaluate' if remote else 'skip',
              'runtime-cas-and-schedule' if remote else 'disabled',
              {'native_backend': native_backend if dictionaries else 'disabled'}),
-        step('configuration-apply', 'evaluate' if config else 'skip',
+        step('phrase-apply', 'evaluate' if config else 'skip',
              'recheck-after-remote-merge' if remote else 'local-authority',
              requires=['remote-sync'] if remote else []),
         step('dictionary-exchange', 'evaluate' if exchange else 'skip',
@@ -123,25 +135,7 @@ def workflow(platform, *, remote, configuration, dictionaries, store, third_part
              {'native_backend': native_backend}),
         step('third-party-refresh', 'evaluate' if third_party else 'skip',
              'independent-schedule' if third_party else 'disabled'),
-    ])
-
-    if automation is None:return base
-    base['version']=2
-    theme=automation['linux_theme'] and theme_enabled and platform=='linux' and config
-    base['steps'] += [
-        step('theme-apply','evaluate' if theme else 'skip','linux-theme-bundle' if theme else 'disabled',requires=['configuration-apply']),
-        step('frontend-deploy','evaluate' if automation['deployment']['enabled'] and (config or third_party) else 'skip',
-             'changed-resources-idle-and-receipt', requires=['configuration-apply','third-party-refresh','theme-apply']),
-        step('log-cleanup','evaluate' if automation['logs']['enabled'] else 'skip','managed-logs-only')]
-    if 'backups' in automation:
-        base['version']=3
-        base['steps'].append(step('backup-cleanup','evaluate' if automation['backups']['enabled'] else 'skip',
-                                  'completed-managed-backups-only',dict(automation['backups'])))
-    if frontend_preferences and 'backups' in automation:
-        base['version']=4
-        base['steps'].insert(5,step('frontend-preferences','evaluate' if platform=='linux' and config else 'skip',
-            'frontend-input-bundle',requires=['configuration-apply']))
-        base['steps'][6]['requires'].append('frontend-preferences')
+    ] + maintenance_steps(automation, config, third_party, third_party_only))
     return validate(base)
 
 
@@ -152,7 +146,7 @@ def execute_workflow(plan, handlers, publish=None):
     semantics. Unexpected exceptions still abort, preserving current behavior.
     """
     validate(plan, 'workflow-plan')
-    if set(handlers) != set({1:STAGES,2:STAGES_V2,3:STAGES_V3,4:STAGES_V4}[plan['version']]) or not all(callable(v) for v in handlers.values()):
+    if set(handlers) != set(STAGES_V5) or not all(callable(v) for v in handlers.values()):
         raise ValueError('工作流执行器不完整')
     report = {'kind': 'workflow-result', 'version': plan['version'], 'platform': plan['platform'],
               'steps': [{'id': i['id'], 'status': 'pending', 'reason': 'not-started'} for i in plan['steps']]}

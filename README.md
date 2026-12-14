@@ -1,14 +1,14 @@
 # Rime 配置与同步用户指南
 
-管理 Windows 原生、macOS 和原生 Linux 上的 Rime 个人配置、自定义短语及自动学习词典，支持自建 HTTPS 云同步和独立刷新雾凇拼音词典。
+在 Windows、macOS 和 Linux 上同步自定义短语与自动学习词典，独立刷新雾凇词典，并在资源变化后按空闲策略部署。
 
-**日常修改请编辑 `config/`。** 云同步先合并到该目录，再应用到输入法实际目录。直接修改实际目录中的受管理配置会被下次应用覆盖。
+**个人配置由 chezmoi 分发。** 日常只在本项目编辑 `config/custom_phrase.txt`。同步服务不会运行 chezmoi，也不再写入个人补丁、方案、Lua 或 Linux 桌面偏好。
 
 开发架构、协议、实现约束与验证要求见 [PROJECT.md](PROJECT.md)；VPS 安装、备份与恢复见 [服务端部署指南](server/README.md)。
 
 ## 1. 安装与首次运行
 
-先下载或克隆本项目，在项目根目录执行命令。个人配置实际文件由同步服务管理，不再纳入 Git；仓库只在 `config.example/` 保留当前配置生成的示例。需要 Python 3.9 或更新版本，Windows 建议 3.12 或更新版本。客户端核心无需额外 Python 包。
+在项目根目录运行以下命令。需要 Python 3.9 或更新版本，Windows 建议 3.12 或更新版本。客户端核心无需额外 Python 包。
 
 请先安装对应平台的 Rime 输入法、完整雾凇拼音方案及配置依赖的万象模型。本工具只刷新指定词典，不安装或升级完整方案、Lua、OpenCC 和模型。
 
@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | Windows | 小狼毫、原生 Python；后台任务另需同一安装的 `pythonw.exe`、Windows PowerShell 5.1 和任务计划程序 | `%APPDATA%\Rime` |
 | macOS | 鼠须管，在已登录的图形会话中运行 | `~/Library/Rime` |
-| Ubuntu | Rime 前端；Fcitx5 前端偏好应用需要 `python3-gi`，内置首次词典导入需要 `rime_dict_manager` | `~/.config/ibus/rime`、`~/.config/fcitx5/rime`、`~/.config/fcitx/rime`、`~/.local/share/fcitx5/rime` |
+| Ubuntu | Rime 前端；内置首次词典导入需要 `rime_dict_manager` | `~/.config/ibus/rime`、`~/.config/fcitx5/rime`、`~/.config/fcitx/rime`、`~/.local/share/fcitx5/rime` |
 
 Fedora KDE 也可使用 Linux Fcitx5 客户端。安装依赖：`sudo dnf install fcitx5 fcitx5-rime fcitx5-configtool librime-tools librime-lua librime-octagram python3-gobject`。KDE Wayland 在系统设置的“虚拟键盘”中选择 Fcitx 5，由 KWin 启动；完整雾凇方案与万象模型仍需单独准备。Fedora 的验证覆盖与剩余边界见 [PROJECT.md](PROJECT.md#能力与验证边界)。
 
@@ -42,38 +42,23 @@ python3 rime.py --dry-run
 python3 rime.py
 ```
 
-模板默认关闭云同步；本地使用不需要设备令牌。普通运行会应用配置，并按周期检查第三方词典更新，可能联网；`--dry-run` 只预览，不联网或写文件。配置变化后会按自动维护策略等待空闲重新部署。
+模板默认关闭云同步；本地使用不需要设备令牌。普通运行会应用短语，并按周期检查第三方词典更新，可能联网；`--dry-run` 只预览，不联网或写文件。配置变化后会按自动维护策略等待空闲重新部署。
 
 下文通用命令使用 `python3`，Windows 请换成 `python` 并使用本机路径。
 
 ### 首次准备个人配置
 
-加入已有云同步账号时，先完成下文的云同步初始化并拉取配置，不必复制示例。全新账号或仅本地使用时，在首次应用前从 `config.example/` 复制缺少的文件到 `config/`。
+先安装输入法和所需方案，初始化用户目录。个人 dotfiles 仓库使用 `.chezmoitemplates/rime/` 保存通用文件和平台补丁。该仓库独立于本项目，未使用这套 dotfiles 的用户也可自行维护 Rime 配置。
 
-Windows PowerShell（保留已有文件）：
+| 平台 | 默认目标及专用补丁 |
+| --- | --- |
+| macOS | `~/Library/Rime` · `squirrel.custom.yaml` |
+| Windows | `~/AppData/Roaming/Rime` · `weasel.custom.yaml` |
+| Linux | 下列四个标准目录中已初始化的一个 · `fcitx5.custom.yaml` |
 
-```powershell
-$exampleRoot = (Resolve-Path config.example).Path
-Get-ChildItem -LiteralPath $exampleRoot -File -Recurse | ForEach-Object {
-    $relative = $_.FullName.Substring($exampleRoot.Length + 1)
-    $destination = Join-Path config $relative
-    if (!(Test-Path -LiteralPath $destination)) {
-        New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
-        Copy-Item -LiteralPath $_.FullName -Destination $destination
-    }
-}
-```
+Linux 检查 `.config/fcitx5/rime`、`.local/share/fcitx5/rime`、`.config/ibus/rime` 和 `.config/fcitx/rime`。有多个 `installation.yaml` 时默认跳过，在 chezmoi 配置的 `[data]` 下设置 `rimeTarget = ".config/fcitx5/rime"` 等相对路径。重定向的 APPDATA 或 XDG 根目录需在 dotfiles 中显式适配目标和选择规则。`--target` 只影响本服务。
 
-macOS / Linux（保留已有文件）：
-
-```bash
-mkdir -p config
-cp -Rn config.example/. config/
-```
-
-示例不是运行时配置源，修改示例不会自动应用；日常仍编辑 `config/`。示例中的输入偏好、主题和短语按个人需要调整。`fcitx5.yaml` 是清单中保留的历史删除项，示例不重建它。
-
-**从仍跟踪个人配置的旧版本升级时，先停止后台服务，并将 `config/` 备份到仓库之外。** Git 更新会移除原来受跟踪的文件；更新后从备份恢复这些个人文件到 `config/`，再恢复服务，不要用示例覆盖自己的配置或删除同步基线。Git 历史中的旧配置未被清除。
+升级前停止旧服务，私有备份项目配置、实际个人文件和同步状态。核对未完成提交及冲突，将修改迁到 dotfiles。保留短语源、词典及同步基线。迁移不会清除 Git 历史中的旧示例。先升级各客户端，再切换服务端。
 
 ### 选择或迁移输入法目录
 
@@ -95,42 +80,29 @@ python3 rime.py --discover-target --rediscover-target
 
 ## 2. 修改配置与输入偏好
 
-1. 编辑 `config/` 中相应文件，优先使用 `*.custom.yaml` 补丁；自定义短语写入 `config/custom_phrase.txt`。
-2. 新增个人文件时，在 `sync-manifest.json` 的 `configuration.files` 中加入相对路径，不支持通配符。新增受管路径还应加入 `.gitignore`，避免提交实际个人配置。
-3. 执行 `python3 rime.py --dry-run` 检查，再运行 `python3 rime.py` 应用；后台运行时会自动检查变化。
+编辑 chezmoi 源目录下的 `.chezmoitemplates/rime/` 文件。以 macOS 为例，检查目标后执行以下命令。
+
+```bash
+chezmoi managed -i files ~/Library/Rime
+chezmoi apply --dry-run --verbose ~/Library/Rime
+chezmoi apply ~/Library/Rime
+chezmoi verify ~/Library/Rime
+```
+
+不要整目录添加 Rime。排除短语、安装身份、运行时数据、快照和第三方资源。自动部署只读取 `automation.json` 中 `deployment.watch_files` 列出的实际 YAML 和 Lua 文件。新增补丁时按需添加精确相对路径。
 
 | 文件 | 用途 |
 | --- | --- |
-| [`sync-manifest.json`](sync-manifest.json) | 个人配置和自动学习词典的管理范围，两类分别由 `enabled` 开关控制 |
+| [`sync-manifest.json`](sync-manifest.json) | 短语和自动学习词典的管理范围，两类分别由 `enabled` 开关控制 |
 | [`third-party.json`](third-party.json) | 第三方词典上游、文件列表、刷新周期 |
-| [`automation.json`](automation.json) | 自动部署、Linux 主题、日志和备份保留策略 |
+| [`automation.json`](automation.json) | 部署观察列表、日志和备份保留策略 |
 | [`native-sync.json`](native-sync.json) | 原生词典维护周期、空闲门槛和重试策略 |
 | `remote.json` | 本机 HTTPS 连接配置，由 [`remote.json.example`](remote.json.example) 复制 |
 | `device.local.json`、`paths.local.json` | 本机身份、令牌及目录记忆，自动生成 |
 
-禁用同步或缩小清单只停止管理，保留已有目标数据。删除仍在清单内、此前已管理的源文件则会传播删除，修改前会备份。不要把移出清单当作同步删除。
+禁用同步或缩小清单只停止管理，保留已有目标数据。启用云同步时删除此前已同步的短语源会传播删除，修改前会备份。不要把移出清单当作同步删除。
 
 本机私有配置不进入 Git、镜像或云同步，不要复制其他设备的身份文件。项目、词典和备份目录应放在自己的用户目录中。
-
-### 快捷键与外观
-
-默认简体、不启用模糊音，保留雾凇纠错、中英混输、Emoji 与补全，每页 9 个候选。
-
-| 平台 | 输入习惯与调整位置 |
-| --- | --- |
-| Windows / Linux | `Ctrl+Space` 切换中英文，切换时提交去分隔符拼音（`xi'an hao` → `xianhao`）；Shift 不切换，CapsLock 保留大写功能 |
-| Windows | `-` / `=` 翻页；终端和编辑器初始英文名单、外观见 [`weasel.custom.yaml`](config.example/weasel.custom.yaml) |
-| Ubuntu Fcitx5 | `Ctrl+Alt+Space` 激活/退出前端；输入偏好见 [`fcitx5/input.json`](config.example/fcitx5/input.json)，应用名单见 [`fcitx5.custom.yaml`](config.example/fcitx5.custom.yaml) |
-| macOS | 鼠须管保持中文，`Ctrl+Space` 由系统切换输入源，英文使用系统英文输入源；外观见 [`squirrel.custom.yaml`](config.example/squirrel.custom.yaml) |
-
-通用设置见 [`default.custom.yaml`](config.example/default.custom.yaml)，雾凇选项见 [`rime_ice.custom.yaml`](config.example/rime_ice.custom.yaml)。中文标点根据候选或最近提交字符判断，粘贴或移动光标后可能回退中文标点。
-
-Windows 自定义图标需要本机准备 `icons/chinese.ico` 和 `icons/english.ico`，二进制图标不随个人配置云同步。Linux 主题由 `config/fcitx5/theme.json` 管理，默认自动应用；Classic UI 外观也会影响使用它的其他输入法。手动应用：
-
-```bash
-python3 client/platforms/linux/apply_fcitx5_theme.py --dry-run
-python3 client/platforms/linux/apply_fcitx5_theme.py
-```
 
 ### 修改后立即部署
 
@@ -141,7 +113,7 @@ python3 rime.py --deploy-now --dry-run
 python3 rime.py --deploy-now
 ```
 
-该命令备份并应用清单内的个人配置，然后立即部署，可能短暂打断输入。它跳过本次部署的空闲等待和失败退避，不联网、不刷新第三方词典、不同步个人词典；Linux 主题和前端偏好仍需正常运行应用。不能与 `--watch`、`--service`、`--sync-now` 或原生词典同步选项合用。
+该命令仅应用启用的本地短语并立即部署已有资源，可能短暂打断输入。它跳过本次部署的空闲和退避，不联网，不下载词典，也不调用 chezmoi。
 
 ## 3. 启用多设备云同步
 
@@ -168,7 +140,7 @@ python3 rime.py --sync-now
 
 `--init` 读取安装 ID，隐藏输入令牌并保存到 `device.local.json`，不联网、不注册设备或修改 Rime 安装 ID。更换令牌时重新初始化。默认每 30 天自动刷新令牌，需要服务端支持；设 `token_refresh_seconds: 0` 可关闭。
 
-使用其他连接文件时，每次运行和安装服务均携带 `--remote-config /路径/remote.local.json`。配置文件范围必须得到服务端授权；个人词典范围只有两端均允许自动扩展时才会自动追加。
+使用其他连接文件时，每次运行和安装服务均携带 `--remote-config /路径/remote.local.json`。短语同步必须得到服务端授权；个人词典范围只有两端均允许自动扩展时才会自动追加。
 
 ### 自动学习词典
 
@@ -204,15 +176,15 @@ macOS 首次空闲维护可能重启鼠须管，以启用及时输出的完成�
 
 默认原生快照目录为实际目录下的 `sync/`；修改过 Rime `sync_dir` 时传入 `--rime-sync-dir /实际同步目录`。也可关闭远端同步，以 `--dictionary-store /私有共享目录 --device-id 本机安装ID` 使用共享目录交换快照。
 
-### 处理配置冲突
+### 处理短语冲突
 
-两端同时修改同一文件时，客户端保留双方内容并停止该轮个人配置应用。根据日志找到状态目录中的 `remote/conflicts.json`，检查双方内容，在 `config/` 手动合并后执行：
+短语双方有不同修改时，检查私有状态目录的 `remote/conflicts.json`，将需要的内容合并到 `config/custom_phrase.txt` 后执行以下命令。
 
 ```bash
 python3 rime.py --resolve-conflicts local
 ```
 
-要接受服务端版本，使用 `--resolve-conflicts remote`。选项作用于本轮**所有配置冲突**；选择远端会备份并覆盖本地冲突文件。不要未经检查直接选边。更详细的恢复语义见 [合并、删除与恢复](PROJECT.md#合并删除与恢复)。
+接受服务端短语可用 `--resolve-conflicts remote`，本地文件会先备份。该选项不处理词典分叉。详见[合并、删除与恢复](PROJECT.md#合并删除与恢复)。
 
 ## 4. 刷新第三方词典
 
@@ -286,7 +258,7 @@ tail -f ~/Library/Logs/rime-config/stdout.log ~/Library/Logs/rime-config/stderr.
 
 已完成的受管理备份默认每天清理一次，保留 30 天且每类至少最近 7 份，由 `automation.json` 的 `backups` 控制。失败、中断或无法确认完成的备份保留；同步基线、冲突、待上传数据及私有身份不会被清理。旧自定义策略没有 `backups` 字段时默认关闭备份清理。
 
-手工恢复前先停止后台同步，并将要长期保留的配置写回 `config/`。不要直接覆盖正在使用的词典数据库。服务端备份与人工恢复流程见 [服务端指南](server/README.md#维护与备份)，当前不提供异机备份或恢复向导。
+手工恢复前先停止后台同步，并分别将补丁写回 chezmoi、短语写回 `config/custom_phrase.txt`。不要直接覆盖正在使用的词典数据库。服务端备份与人工恢复流程见 [服务端指南](server/README.md#维护与备份)，当前不提供异机备份或恢复向导。
 
 ## 7. 常见问题
 
@@ -298,6 +270,7 @@ tail -f ~/Library/Logs/rime-config/stdout.log ~/Library/Logs/rime-config/stderr.
 | 云同步返回 401 / 403 | 检查设备令牌、服务端设备配置及两端范围授权 |
 | 第三方下载失败或网络中断 | 保留现有数据，恢复网络后重试；持续模式会按配置周期重试 |
 | 服务端恢复后报告版本回退 | 停止并按人工恢复流程核对数据与基线，不删除状态目录强行继续 |
+| 提示词典快照分叉 | 已确认的中间版本会自动重试。若仍报错，保留本地快照和状态目录，核对设备 ID、待上传内容及原生同步前备份。短语冲突选项不能解决词典分叉 |
 | KDE 登录后输入法不可用 | 在系统设置的虚拟键盘中选择 Fcitx5，由 KDE 启动；后台同步不会代为启动前端，服务 active 不代表输入法可用 |
 | 想停用 Windows 后台任务 | 执行 `--service uninstall` 或禁用任务；仅结束进程会被恢复触发器重新启动 |
 

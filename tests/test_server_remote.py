@@ -31,7 +31,7 @@ class ServerFixture(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.scope = {'version': 1, 'configuration': {'enabled': True, 'files': ['a.custom.yaml', 'b.custom.yaml']},
+        self.scope = {'version': 1, 'configuration': {'enabled': True, 'files': ['custom_phrase.txt']},
                       'dictionaries': {'enabled': True, 'names': ['rime_ice']}}
         (self.root / 'scope.json').write_text(json.dumps(self.scope))
         self.settings = {'database': 'state.sqlite3', 'scope': 'scope.json', 'max_request_bytes': 1024 * 1024,
@@ -71,17 +71,34 @@ class ServerTests(ServerFixture):
     def test_auth_health_isolation_persistence_and_idempotence(self):
         self.assertEqual(self.call(headers={'HTTP_AUTHORIZATION': 'Bearer invalid'})[0], 401)
         self.assertEqual(self.call(route='/healthz')[0], 200)
-        self.assertEqual(self.upload(config={'a.custom.yaml': encoded('initial')})[1]['revision'], 1)
-        self.assertEqual(self.upload(1, {'a.custom.yaml': encoded('initial')})[1]['revision'], 1)
-        self.assertEqual(self.call(device='b')[1]['configuration']['a.custom.yaml'], encoded('initial'))
+        self.assertEqual(self.upload(config={'custom_phrase.txt': encoded('initial')})[1]['revision'], 1)
+        self.assertEqual(self.upload(1, {'custom_phrase.txt': encoded('initial')})[1]['revision'], 1)
+        self.assertEqual(self.call(device='b')[1]['configuration']['custom_phrase.txt'], encoded('initial'))
         self.assertEqual(self.call(device='c')[1]['configuration'], {})
         self.app = create_app(self.settings_path)
         self.assertEqual(self.call()[1]['revision'], 1)
 
+    def test_legacy_config_hidden_and_preserved(self):
+        import sqlite3
+        from contextlib import closing
+        self.scope['configuration']['files'].append('old.yaml')
+        (self.root / 'scope.json').write_text(json.dumps(self.scope))
+        self.upload(config={'custom_phrase.txt': encoded('one')})
+        with closing(sqlite3.connect(self.root / 'state.sqlite3')) as db:
+            payload = json.loads(db.execute('SELECT payload FROM states').fetchone()[0])
+            payload['configuration']['old.yaml'] = encoded('archived')
+            db.execute('UPDATE states SET payload=?', (json.dumps(payload),))
+            db.commit()
+            self.assertNotIn('old.yaml', self.call()[1]['configuration'])
+            self.assertEqual(self.upload(1, {'old.yaml': None})[0], 403)
+            self.assertEqual(self.upload(1, {'custom_phrase.txt': encoded('two')})[0], 200)
+            stored = json.loads(db.execute('SELECT payload FROM states').fetchone()[0])
+            self.assertEqual(stored['configuration']['old.yaml'], encoded('archived'))
+
     def test_stale_version_does_not_overwrite(self):
-        self.upload(config={'a.custom.yaml': encoded('first')})
-        self.assertEqual(self.upload(config={'a.custom.yaml': encoded('stale')})[0], 409)
-        self.assertEqual(self.call()[1]['configuration']['a.custom.yaml'], encoded('first'))
+        self.upload(config={'custom_phrase.txt': encoded('first')})
+        self.assertEqual(self.upload(config={'custom_phrase.txt': encoded('stale')})[0], 409)
+        self.assertEqual(self.call()[1]['configuration']['custom_phrase.txt'], encoded('first'))
 
     def test_scope_and_snapshot_ownership(self):
         for name in ('../outside', 'cn_dicts/base.dict.yaml', 'user.yaml'):
@@ -100,11 +117,11 @@ class ServerTests(ServerFixture):
         self.assertEqual(self.call('PATCH', {}, headers={'CONTENT_TYPE': 'text/plain'})[0], 415)
         self.assertEqual(self.call('PATCH', {}, headers={'CONTENT_LENGTH': ''})[0], 411)
         self.assertEqual(self.call('PATCH', {}, headers={'CONTENT_LENGTH': '999999999'})[0], 413)
-        self.assertEqual(self.upload(config={'a.custom.yaml': 'not base64'})[0], 400)
+        self.assertEqual(self.upload(config={'custom_phrase.txt': 'not base64'})[0], 400)
         self.settings['max_state_bytes'] = 10
         self.settings_path.write_text(json.dumps(self.settings))
         self.app = create_app(self.settings_path)
-        self.assertEqual(self.upload(config={'a.custom.yaml': encoded('too large')})[0], 413)
+        self.assertEqual(self.upload(config={'custom_phrase.txt': encoded('too large')})[0], 413)
         self.assertEqual(self.call()[1]['revision'], 0)
 
 
@@ -116,7 +133,7 @@ class RemoteTests(ServerFixture):
         for device in ('a', 'b'):
             source = self.root / device / 'config'
             source.mkdir(parents=True)
-            (source / 'a.custom.yaml').write_text('initial-a')
+            (source / 'custom_phrase.txt').write_text('initial-a')
             (source / 'b.custom.yaml').write_text('initial-b')
 
     def run_sync(self, device='a', **kw):
@@ -124,25 +141,50 @@ class RemoteTests(ServerFixture):
         return remote.synchronize(self.config, self.scope, root / 'config', root / 'rime/sync', device,
                                   root / 'state', transport=kw.pop('transport', self.transport(device)), force=True, **kw)
 
+    def test_legacy_server_cannot_write_external_files(self):
+        self.scope['configuration']['files'].append('b.custom.yaml')
+        send = self.transport('a')
+        def legacy(config, method, payload=None):
+            if method == 'PATCH':
+                self.assertEqual(set(payload['configuration']), {'custom_phrase.txt'})
+            response = send(config, method, payload)
+            response['scope']['configuration']['files'].append('b.custom.yaml')
+            response['configuration']['b.custom.yaml'] = encoded('remote')
+            return response
+        self.run_sync(transport=legacy)
+        self.assertEqual((self.root / 'a/config/b.custom.yaml').read_text(), 'initial-b')
+        state = json.loads((self.root / 'a/state/baseline.json').read_bytes())
+        self.assertEqual(set(state['configuration']), {'custom_phrase.txt'})
+
+    def test_unresolved_legacy_upload_blocks_migration(self):
+        self.run_sync()
+        path = self.root / 'a/state/pending.json'
+        base = json.loads(path.with_name('baseline.json').read_bytes())
+        path.write_text(json.dumps(dict(base, configuration={'old.yaml': encoded('unsent')})))
+        before = path.read_bytes()
+        with self.assertRaisesRegex(remote.RemoteError, '未确认提交'):
+            self.run_sync()
+        self.assertEqual(path.read_bytes(), before)
+
     def test_two_clients_merge_apply_and_tombstone(self):
         self.run_sync('a')
         self.run_sync('b')
-        (self.root / 'a/config/a.custom.yaml').write_text('edit-a')
+        (self.root / 'a/config/custom_phrase.txt').write_text('edit-a')
         self.run_sync('a')
         (self.root / 'b/config/b.custom.yaml').write_text('edit-b')
         self.run_sync('b')
         self.run_sync('a')
         for device in ('a', 'b'):
-            self.assertEqual((self.root / device / 'config/a.custom.yaml').read_text(), 'edit-a')
-            self.assertEqual((self.root / device / 'config/b.custom.yaml').read_text(), 'edit-b')
-        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'])
-        (self.root / 'a/config/a.custom.yaml').unlink()
+            self.assertEqual((self.root / device / 'config/custom_phrase.txt').read_text(), 'edit-a')
+            self.assertEqual((self.root / device / 'config/b.custom.yaml').read_text(), 'edit-b' if device=='b' else 'initial-b')
+        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'], allow_empty=True)
+        (self.root / 'a/config/custom_phrase.txt').unlink()
         self.run_sync('a')
         self.run_sync('b')
-        self.assertFalse((self.root / 'b/config/a.custom.yaml').exists())
-        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'])
-        self.assertFalse((self.root / 'b/rime/a.custom.yaml').exists())
-        self.assertIsNone(self.call()[1]['configuration']['a.custom.yaml'])
+        self.assertFalse((self.root / 'b/config/custom_phrase.txt').exists())
+        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'], allow_empty=True)
+        self.assertFalse((self.root / 'b/rime/custom_phrase.txt').exists())
+        self.assertIsNone(self.call()[1]['configuration']['custom_phrase.txt'])
 
     def test_full_native_failure_blocks_upload_and_scope_checked_first(self):
         from unittest.mock import Mock
@@ -169,7 +211,7 @@ class RemoteTests(ServerFixture):
         native=Mock(publish_allowed=False, application={'mode':'native-all','status':'deferred','reason':'retry-wait'})
         self.run_sync(native=native)
         server=self.call()[1]
-        self.assertEqual(server['configuration']['a.custom.yaml'],encoded('initial-a'))
+        self.assertEqual(server['configuration']['custom_phrase.txt'],encoded('initial-a'))
         self.assertNotIn('a',server['dictionaries'])
         self.assertEqual((self.root/'a/rime/sync/b/rime_ice.userdb.txt').read_bytes(),snapshot('b'))
         baseline=json.loads((self.root/'a/state/baseline.json').read_text())
@@ -182,16 +224,16 @@ class RemoteTests(ServerFixture):
     def test_conflict_blocks_upload_and_explicit_local_resolution(self):
         self.run_sync('a')
         self.run_sync('b')
-        (self.root / 'a/config/a.custom.yaml').write_text('A')
-        (self.root / 'b/config/a.custom.yaml').write_text('B')
+        (self.root / 'a/config/custom_phrase.txt').write_text('A')
+        (self.root / 'b/config/custom_phrase.txt').write_text('B')
         self.run_sync('a')
         with self.assertRaises(remote.RemoteError):
             self.run_sync('b')
-        self.assertEqual((self.root / 'b/config/a.custom.yaml').read_text(), 'B')
+        self.assertEqual((self.root / 'b/config/custom_phrase.txt').read_text(), 'B')
         self.assertTrue((self.root / 'b/state/conflicts.json').exists())
-        self.assertEqual(self.call()[1]['configuration']['a.custom.yaml'], encoded('A'))
+        self.assertEqual(self.call()[1]['configuration']['custom_phrase.txt'], encoded('A'))
         self.run_sync('b', resolve='local')
-        self.assertEqual(self.call()[1]['configuration']['a.custom.yaml'], encoded('B'))
+        self.assertEqual(self.call()[1]['configuration']['custom_phrase.txt'], encoded('B'))
 
     def test_snapshot_upload_download_and_exclusion(self):
         for device in ('a', 'b'):
@@ -230,7 +272,7 @@ class RemoteTests(ServerFixture):
             request.assert_not_called()
         self.assertFalse((self.root / 'a/state').exists())
         self.run_sync('a')
-        (self.root / 'b/config/a.custom.yaml').write_text('different initial content')
+        (self.root / 'b/config/custom_phrase.txt').write_text('different initial content')
         with self.assertRaises(remote.RemoteError):
             self.run_sync('b')
         self.scope['configuration']['enabled'] = False
@@ -243,7 +285,7 @@ class RemoteTests(ServerFixture):
         send = self.transport('a')
         def race(config, method, payload=None):
             if method == 'PATCH':
-                self.upload(payload['base_revision'], {'b.custom.yaml': encoded('racer')}, device='b')
+                self.upload(payload['base_revision'], {'custom_phrase.txt': encoded('racer')}, device='b')
             return send(config, method, payload)
         with self.assertRaises(remote.RevisionChanged):
             self.run_sync('a', transport=race)
@@ -262,24 +304,130 @@ class RemoteTests(ServerFixture):
             return result
         with self.assertRaises(remote.RemoteError):
             self.run_sync(transport=lose_reply)
-        (self.root / 'a/config/a.custom.yaml').write_text('new local edit')
+        (self.root / 'a/config/custom_phrase.txt').write_text('new local edit')
         new_snapshot = snapshot('a').replace(b'c=1', b'c=2')
         (folder / 'rime_ice.userdb.txt').write_bytes(new_snapshot)
         self.run_sync()
         latest = self.call()[1]
-        self.assertEqual(latest['configuration']['a.custom.yaml'], encoded('new local edit'))
+        self.assertEqual(latest['configuration']['custom_phrase.txt'], encoded('new local edit'))
         self.assertEqual(latest['dictionaries']['a']['rime_ice'], remote.encode(new_snapshot))
         self.assertFalse((self.root / 'a/state/pending.json').exists())
+
+    def test_repeated_retry_preserves_intermediate_snapshot(self):
+        path = self.root / 'a/rime/sync/a/rime_ice.userdb.txt'
+        path.parent.mkdir(parents=True)
+        first = snapshot('a')
+        second = first.replace(b'c=1', b'c=2')
+        third = first.replace(b'c=1', b'c=3')
+        path.write_bytes(first)
+        self.run_sync()
+        send = self.transport('a')
+
+        def lost(config, method, payload=None):
+            result = send(config, method, payload)
+            if method == 'PATCH':
+                raise remote.RemoteError('lost')
+            return result
+
+        path.write_bytes(second)
+        with self.assertRaises(remote.RemoteError):
+            self.run_sync(transport=lost)
+        journal = self.root / 'a/state/pending.json'
+        legacy = json.loads(journal.read_bytes())
+        legacy.pop('confirmed_dictionaries')
+        journal.write_text(json.dumps(legacy))
+
+        def race(config, method, payload=None):
+            if method == 'PATCH':
+                self.upload(payload['base_revision'], {'custom_phrase.txt': encoded('other')}, device='b')
+            return send(config, method, payload)
+
+        path.write_bytes(third)
+        with self.assertRaises(remote.RevisionChanged):
+            self.run_sync(transport=race)
+        self.assertIn('rime_ice', json.loads(journal.read_bytes())['confirmed_dictionaries'])
+        self.run_sync()
+        self.run_sync()
+        state = self.call()[1]
+        self.assertEqual(state['revision'], 4)
+        self.assertEqual(state['dictionaries']['a']['rime_ice'], remote.encode(third))
+        self.assertEqual(state['configuration']['custom_phrase.txt'], encoded('other'))
+        self.assertFalse(journal.exists())
+        root = self.root / 'a'
+        send_again = unittest.mock.Mock()
+        result = remote.synchronize(self.config, self.scope, root / 'config', root / 'rime/sync',
+                                    'a', root / 'state', transport=send_again)
+        self.assertEqual(result, 'not-due')
+        send_again.assert_not_called()
+
+    def test_mixed_scope_and_rollback_during_retry(self):
+        folder = self.root / 'a/rime/sync/a'
+        folder.mkdir(parents=True)
+        self.scope['dictionaries']['names'].append('luna_pinyin')
+        (self.root / 'scope.json').write_text(json.dumps(self.scope))
+        for name in self.scope['dictionaries']['names']:
+            (folder / (name + '.userdb.txt')).write_bytes(snapshot('a').replace(b'rime_ice', name.encode()))
+        self.run_sync()
+        self.upload(1, {'custom_phrase.txt': encoded('other')}, device='b')
+        file = folder / 'rime_ice.userdb.txt'
+        file.write_bytes(snapshot('a').replace(b'c=1', b'c=3'))
+        send = self.transport('a')
+
+        def offline(config, method, payload=None):
+            if method == 'PATCH':
+                raise remote.RemoteError('offline')
+            return send(config, method, payload)
+
+        with self.assertRaises(remote.RemoteError):
+            self.run_sync(transport=offline)
+        with self.assertRaisesRegex(remote.RemoteError, '版本回退'):
+            self.run_sync(transport=lambda *_: dict(self.call()[1], revision=1))
+        self.scope['dictionaries']['names'] = ['luna_pinyin']
+        self.run_sync()
+        journal = self.root / 'a/state/pending.json'
+        self.assertEqual(json.loads(journal.read_bytes())['dictionaries']['rime_ice'], remote.encode(file.read_bytes()))
+        self.scope['dictionaries']['names'].append('rime_ice')
+        self.run_sync()
+        self.assertFalse(journal.exists())
+
+    def test_native_interruption_and_unknown_fork(self):
+        from unittest.mock import Mock
+        path = self.root / 'a/rime/sync/a/rime_ice.userdb.txt'
+        path.parent.mkdir(parents=True)
+        first = snapshot('a')
+        path.write_bytes(first)
+        self.upload(dictionaries={'rime_ice': remote.encode(first)})
+        native = Mock()
+
+        def interrupt(names):
+            path.write_bytes(first.replace(b'c=1', b'c=2'))
+            raise OSError('interrupted')
+
+        native.run.side_effect = interrupt
+        with self.assertRaises(remote.RemoteError):
+            self.run_sync(native=native)
+        native.run.side_effect = None
+        native.application = {'status': 'deferred'}
+        native.publish_allowed = False
+        self.run_sync(native=native)
+        self.assertTrue((self.root / 'a/state/pending.json').exists())
+        revision = self.call()[1]['revision']
+        unknown = remote.encode(first.replace(b'c=1', b'c=9'))
+        self.upload(revision, dictionaries={'rime_ice': unknown})
+        with self.assertRaisesRegex(remote.RemoteError, 'rime_ice.*分叉'):
+            self.run_sync(native=native)
+        self.assertEqual(native.run.call_count, 2)
+        self.assertEqual(self.call()[1]['dictionaries']['a']['rime_ice'], unknown)
 
     def test_remote_changes_backup_local_and_all_file_deletion_applies(self):
         self.run_sync('a')
         self.run_sync('b')
-        (self.root / 'a/config/a.custom.yaml').write_text('remote edit')
+        (self.root / 'a/config/custom_phrase.txt').write_text('remote edit')
         self.run_sync('a')
         self.run_sync('b')
-        backups = list((self.root / 'b/state/backups').glob('*/a.custom.yaml'))
+        backups = list((self.root / 'b/state/backups').glob('*/custom_phrase.txt'))
         self.assertEqual(backups[0].read_text(), 'initial-a')
-        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'])
+        apply(self.root / 'b/config', self.root / 'b/rime', self.root / 'b/apply', includes=self.scope['configuration']['files'], allow_empty=True)
         for name in self.scope['configuration']['files']:
             (self.root / 'a/config' / name).unlink()
         self.run_sync('a')
