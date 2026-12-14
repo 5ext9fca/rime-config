@@ -191,14 +191,8 @@ def run_cycle(
         recovery_pending = (third_state / "transaction.json").exists()
         if recovery_pending and native:
             # Continue cloud transport but never export unverified native output.
-            from types import SimpleNamespace
-
-            native = SimpleNamespace(
-                check=lambda names: None,
-                run=lambda names: None,
-                publish_allowed=False,
-                application={"status": "deferred", "reason": "resource-recovery"},
-            )
+            from client.native.outcome import NativeOutcome
+            native = NativeOutcome.deferred("resource-recovery", dictionary_scope["names"])
 
     def rotate_token():
         from client.providers.token_refresh import refresh
@@ -236,18 +230,19 @@ def run_cycle(
     def run_dictionaries():
         from client.application.dictionaries import exchange
 
-        exchange(
+        outcome, _ = exchange(
             args.rime_sync_dir or target / "sync",
             args.dictionary_store,
             device_id,
             state / "dictionaries",
             args.dry_run,
             names=dictionary_scope["names"],
+            return_outcome=True,
             native=native,
         )
         return {
             "status": "deferred"
-            if native and native.application.get("status") == "deferred"
+            if outcome.application.get("status") == "deferred"
             else "success",
             "reason": "dictionary-exchange-checked",
         }

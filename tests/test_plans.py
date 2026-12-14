@@ -49,6 +49,14 @@ class PlanTests(unittest.TestCase):
         handlers['third-party-refresh'].assert_called_once()
         self.assertEqual(result['steps'][1]['status'],'skipped')
 
+    def test_invalid_outcome_records_aborted_run(self):
+        reports = []
+        handlers = {key: lambda: {} for key in plans.STAGES_V7}
+        with self.assertRaises(ValueError):
+            plans.execute_workflow(self.workflow(), handlers, lambda r: reports.append(copy.deepcopy(r)))
+        self.assertEqual(reports[-1]['steps'][0]['status'], 'failed')
+        self.assertEqual(reports[-1]['steps'][1]['status'], 'blocked')
+
     def test_report_marks_aborted_run_instead_of_old_success(self):
         published=[]
         handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V7}

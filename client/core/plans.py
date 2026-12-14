@@ -136,6 +136,10 @@ def execute_workflow(plan, handlers, publish=None):
         else:
             try:
                 outcome = handlers[item['id']]()
+                if (not isinstance(outcome, dict) or set(outcome) != {'status', 'reason'}
+                        or outcome['status'] not in ('success', 'skipped', 'deferred', 'blocked', 'failed')
+                        or not isinstance(outcome['reason'], str)):
+                    raise ValueError('执行器返回了无效结果')
             except BaseException:
                 report['steps'] = results + [{'id': item['id'], 'status': 'failed', 'reason': 'executor-error'}]
                 report['steps'] += [{'id': s['id'], 'status': 'blocked', 'reason': 'run-aborted'}
@@ -143,10 +147,6 @@ def execute_workflow(plan, handlers, publish=None):
                 if publish:
                     publish(report)
                 raise
-            if (not isinstance(outcome, dict) or set(outcome) != {'status', 'reason'}
-                    or outcome['status'] not in ('success', 'skipped', 'deferred', 'blocked', 'failed')
-                    or not isinstance(outcome['reason'], str)):
-                raise ValueError('执行器返回了无效结果')
         outcomes[item['id']] = outcome
         results.append({'id': item['id'], **outcome})
     report['steps'] = results

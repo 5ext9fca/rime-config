@@ -315,7 +315,7 @@ def update(
                 if not approved:
                     later(cfg["retry_seconds"])
                     raise RefreshError(
-                        "需先 --third-party-check，再 --adopt-third-party"
+                        "请先运行 rime-sync resources check，再运行 rime-sync resources adopt"
                     )
 
             if not changes:

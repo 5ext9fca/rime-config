@@ -212,8 +212,10 @@ def synchronize(config, scope, target, sync_dir, device, state,
                 if confirmed and journal != pending:
                     atomic_write(pending_path, json.dumps(journal, indent=2).encode())
                 if names:
-                    exchange(sync_dir, store, device, state / 'dictionary-apply', names=names, native=native)
-                outgoing = snapshots(sync_dir, [device], names) if names and (not native or native.publish_allowed) else {}
+                    outcome, outgoing = exchange(sync_dir, store, device, state / 'dictionary-apply',
+                        names=names, native=native, native_state=state.parent / 'native-all', return_outcome=True)
+                else:
+                    outgoing = {}
                 dictionary_updates = {Path(path).name.removesuffix('.userdb.txt'): encode(data) for path, data in outgoing.items()}
                 dictionary_updates = {name: value for name, value in dictionary_updates.items() if remote_own.get(name) != value}
                 payload = {'base_revision': remote['revision'], 'configuration': updates, 'dictionaries': dictionary_updates}
@@ -223,6 +225,12 @@ def synchronize(config, scope, target, sync_dir, device, state,
                     journal['configuration'] = updates
                     atomic_write(pending_path, json.dumps(journal, indent=2).encode())
                     acknowledged = transport(config, 'PATCH', payload)
+                    confirmed_files = acknowledged['configuration']
+                    if not isinstance(confirmed_files, dict) or any(
+                        key not in confirmed_files or confirmed_files[key] != value
+                        for key, value in updates.items()
+                    ):
+                        raise RemoteError('服务端未确认短语提交，保留待确认状态')
                     check_revision(acknowledged, baseline, journal)
                     if (acknowledged['user'] != remote['user'] or acknowledged['device'] != device
                             or any(acknowledged['dictionaries'].get(device, {}).get(k) != v
@@ -251,7 +259,7 @@ def synchronize(config, scope, target, sync_dir, device, state,
                 new_own = dict(own_base)
                 new_own.update({Path(path).name.removesuffix('.userdb.txt'): encode(data) for path, data in outgoing.items()})
                 mode = 'native-all' if native and names else 'snapshots-only'
-                application = native.application if native and names else {'mode': mode, 'names': names}
+                application = outcome.application if names else {'mode': mode, 'names': names}
                 atomic_write(baseline_path, json.dumps({'binding': binding, 'user': remote['user'], 'revision': acknowledged['revision'], 'phrase_sync': ('updated' if changes else 'uploaded' if updates else 'unchanged' if files else 'disabled'),
                     'snapshot_transfer': 'success' if names else 'disabled', 'configuration': new_base, 'dictionaries': new_own, 'dictionary_application': application}, indent=2).encode())
             except BaseException:

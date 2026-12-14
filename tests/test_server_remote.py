@@ -143,6 +143,50 @@ class RemoteTests(ServerFixture):
         return remote.synchronize(self.config, self.scope, root / 'rime', root / 'rime/sync', device,
                                   root / 'state', transport=kw.pop('transport', self.transport(device)), force=True, **kw)
 
+    def test_snapshot_only_retry_preserves_native_quarantine(self):
+        from client.application.dictionaries import exchange
+        from client.maintenance.native_sync import FullNativeSync
+        root = self.root / 'a'
+        target = root / 'rime'
+        sync = target / 'sync'
+        native = FullNativeSync(target, sync, 'a', self.root / 'scope.json',
+                                root / 'native-all', command=json.dumps([sys.executable]))
+        def interrupt(*args):
+            (sync / 'a').mkdir(parents=True)
+            (sync / 'a/rime_ice.userdb.txt').write_bytes(snapshot('a'))
+            raise ValueError('interrupted')
+        with patch.object(native, 'execute', side_effect=interrupt), self.assertRaises(remote.RemoteError):
+            self.run_sync(native=native)
+        self.run_sync()
+        server = self.call()[1]
+        self.assertNotIn('a', server['dictionaries'])
+        self.assertIn('custom_phrase.txt', server['configuration'])
+        self.assertEqual(exchange(sync, root / 'store', 'a', root / 'dictionaries',
+                                  names=['rime_ice']), (0, 0))
+        self.assertFalse((root / 'store/a/rime_ice.userdb.txt').exists())
+
+    def test_missing_patch_confirmation_preserves_pending(self):
+        def ignored(config, method, payload=None):
+            return self.call()[1]
+        state = self.root / 'a/state'
+        with self.assertRaises(remote.RemoteError):
+            self.run_sync(transport=ignored)
+        self.assertFalse((state / 'baseline.json').exists())
+        self.assertTrue((state / 'pending.json').exists())
+        self.run_sync()
+        previous = (state / 'baseline.json').read_bytes()
+        (self.root / 'a/rime/custom_phrase.txt').unlink()
+        def missing_null(config, method, payload=None):
+            result = self.transport('a')(config, method, payload)
+            if method == 'PATCH':
+                result['configuration'].clear()
+            return result
+        with self.assertRaises(remote.RemoteError):
+            self.run_sync(transport=missing_null)
+        self.assertEqual((state / 'baseline.json').read_bytes(), previous)
+        self.run_sync()
+        self.assertFalse((state / 'pending.json').exists())
+
     def test_legacy_server_cannot_write_external_files(self):
         self.scope['configuration']['files'].append('b.custom.yaml')
         send = self.transport('a')

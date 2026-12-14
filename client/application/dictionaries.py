@@ -16,7 +16,10 @@ from client.storage.filesystem import atomic_write, is_link
 from client.storage.config_paths import windows_reserved
 
 
-def exchange(sync_dir, store, device, state, dry_run=False, names=None, native=None):
+from client.native.outcome import NativeOutcome, snapshot_permission
+
+
+def exchange(sync_dir, store, device, state, dry_run=False, names=None, native=None, *, native_state=None, return_outcome=False):
     """Pull other devices, let Rime merge/export, then publish only this device."""
     component(device)
     if names is not None:
@@ -35,7 +38,7 @@ def exchange(sync_dir, store, device, state, dry_run=False, names=None, native=N
         for b in roots[i + 1 :]:
             if a == b or a in b.parents or b in a.parents:
                 raise ValueError("词典同步目录、交换目录和状态目录不能重叠")
-    if native and not dry_run:
+    if native and not isinstance(native, NativeOutcome) and not dry_run:
         native.check(names)
     with contextlib.ExitStack() as stack:
         if not dry_run:
@@ -77,11 +80,14 @@ def exchange(sync_dir, store, device, state, dry_run=False, names=None, native=N
         for name in outgoing:
             checked(store / name)
         pulled = transfer(incoming, sync_dir, "pull")
-        if native and not dry_run:
+        if isinstance(native, NativeOutcome):
+            outcome = native
+        elif native and not dry_run:
             native.run(names)
-            outgoing = (
-                snapshots(sync_dir, [device], names) if native.publish_allowed else {}
-            )
+            outcome = NativeOutcome(getattr(native, 'application', {}), native.publish_allowed)
+        else:
+            outcome = snapshot_permission(native_state or state.parent / "native-all", names or [])
+        outgoing = snapshots(sync_dir, [device], names) if outcome.publish_allowed else {}
         pushed = transfer(outgoing, store, "push")
         if not outgoing and not native:
             print("个人词典尚无本机快照：请在 Rime 中执行“同步用户资料”。", flush=True)
@@ -94,4 +100,6 @@ def exchange(sync_dir, store, device, state, dry_run=False, names=None, native=N
             from client.maintenance.backup_retention import completed as complete_backup
 
             complete_backup(session)
+        if return_outcome:
+            return outcome, outgoing
         return pulled, pushed
