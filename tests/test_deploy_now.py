@@ -72,7 +72,7 @@ class DeployNowTests(unittest.TestCase):
         executor = WindowsExecutor()
         self.addCleanup(executor.close)
         policy = {'enabled': True, 'idle_seconds': 30, 'commands': {}}
-        with patch('client.maintenance.deployment.execute_platform', return_value={'status':'success'}) as platform:
+        with patch('client.platforms.deploy.execute_platform', return_value={'status':'success'}) as platform:
             executor.deploy(self.target, policy, self.root, immediate=True)
             args = platform.call_args.args
             self.assertEqual(args[2]['idle_seconds'], 0)

@@ -23,7 +23,7 @@ import client.application.cloud_sync as remote
 import client.transport.http_transport as http_transport
 import client.providers.token_refresh as token_refresh
 
-import client.maintenance.deployment as deployment
+import client.deployment.manager as deployment
 import client.maintenance.logs as logs
 import client.core.plans as plans
 

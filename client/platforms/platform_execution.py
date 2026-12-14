@@ -41,7 +41,7 @@ class UnixExecutor:
         return evidence
 
     def deploy(self, target, policy, session, immediate=False):
-        from client.maintenance.deployment import execute_platform
+        from client.platforms.deploy import execute_platform
         provider = self.idle_provider
         if immediate:
             from client.maintenance.idle import Observation

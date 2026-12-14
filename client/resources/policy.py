@@ -3,12 +3,10 @@
 import hashlib
 import json
 import math
-from pathlib import Path
 import re
-import urllib.parse
-import urllib.request
+from pathlib import Path
 
-from client.storage.config_paths import relative_name
+from client.storage.config_paths import MODEL, relative_name, safe_path
 
 
 class RefreshError(RuntimeError):
@@ -83,7 +81,6 @@ def load_config(path, personal_files):
     for name in files:
         relative_name(name)
         p = relative_name(name.casefold())
-        from client.providers.resources import allowed
 
         if not allowed(name):
             raise ValueError(f"禁止托管资源: {name}")
@@ -100,83 +97,32 @@ def load_config(path, personal_files):
     return config
 
 
-def get_bytes(url, timeout, limit):
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "rime-config-client",
-            "Accept": "application/vnd.github+json",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        if urllib.parse.urlparse(response.url).scheme != "https":
-            raise ValueError("拒绝非 HTTPS 下载")
-        data = response.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError("上游响应超过下载大小限制")
-    return data
-
-
-def github_index(config):
-    source = config["source"]
-    base = "https://api.github.com/repos/" + source["repository"]
-    ref = urllib.parse.quote(source["ref"], safe="")
-    timeout = config["timeout_seconds"]
-    commit = json.loads(get_bytes(base + "/commits/" + ref, timeout, 2 * 1024 * 1024))
-    sha = commit["sha"]
-    if not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{40}", sha):
-        raise ValueError("GitHub 提交 SHA 无效")
-    tree_sha = commit["commit"]["tree"]["sha"]
-    if not isinstance(tree_sha, str) or not re.fullmatch("[0-9a-f]{40}", tree_sha):
-        raise ValueError("GitHub tree SHA 无效")
-    tree = json.loads(
-        get_bytes(
-            base + "/git/trees/" + tree_sha + "?recursive=1", timeout, 16 * 1024 * 1024
-        )
-    )
-    if tree.get("truncated"):
-        raise ValueError("上游文件清单被截断，拒绝刷新")
-    entries = {item["path"]: item for item in tree["tree"]}
-    selected = {}
-    for name in source["files"]:
-        item = entries.get(name)
-        if (
-            not item
-            or item.get("type") != "blob"
-            or item.get("mode") not in ("100644", "100755")
-        ):
-            raise ValueError(f"上游词典缺失或不是普通文件: {name}")
-        if not re.fullmatch("[0-9a-f]{40}", item.get("sha", "")):
-            raise ValueError(f"上游文件哈希无效: {name}")
-        if type(item.get("size")) is not int or item["size"] <= 0:
-            raise ValueError(f"上游词典大小无效: {name}")
-        selected[name] = item
-    if sum(item["size"] for item in selected.values()) > config["max_download_bytes"]:
-        raise ValueError("词典总大小超过 max_download_bytes")
-    return sha, selected
-
-
-def validate_blob(name, data, item):
-    blob_sha = hashlib.sha1(
-        b"blob " + str(len(data)).encode() + b"\0" + data
-    ).hexdigest()
-    if len(data) != item["size"] or blob_sha != item["sha"]:
-        raise ValueError(f"词典完整性校验失败: {name}")
-    if name == "lua/lunar.db":
-        return
-    if name.endswith(".json"):
-        json.loads(data)
-    text = data.decode("utf-8-sig")
-    if not text.strip() or "\0" in text:
-        raise ValueError(f"词典文本无效: {name}")
-    if name.endswith(".dict.yaml"):
-        if (
-            not re.search(r"^---\s*$", text, re.M)
-            or not re.search(r"^\.\.\.\s*$", text, re.M)
-            or not re.search(r"^name:\s*\S+", text, re.M)
-        ):
-            raise ValueError(f"缺少 Rime 词典头: {name}")
-
-
 def fingerprint(config):
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+
+
+def allowed(name):
+    relative_name(name.casefold())
+    return bool(
+        re.fullmatch(
+            r"(?:default|squirrel|weasel|symbols_caps_v|symbols_v)\.yaml|(?:rime_ice|melt_eng|radical_pinyin|t9|double_pinyin(?:_[a-z]+)?)\.schema\.yaml|(?:rime_ice|melt_eng|radical_pinyin)\.dict\.yaml|(?:cn|en)_dicts/[a-z0-9_]+(?:\.dict\.yaml|\.txt)|opencc/[a-z0-9_]+\.(?:json|txt)|lua/lunar\.db|lua/(?:cold_word_drop/)?(?!hx_)[a-z0-9_]+\.lua",
+            name,
+        )
+    )
+
+
+def seed(name):
+    return name.startswith("lua/cold_word_drop/") and name.endswith("_words.lua")
+
+
+def names(cfg):
+    files = list(cfg["source"]["files"])
+    if cfg.get("model", {}).get("enabled"):
+        files.append(MODEL)
+    return [n for n in files if not seed(n)]
+
+
+def resource(root, name):
+    if name != MODEL and not allowed(name):
+        raise ValueError("非法资源路径")
+    return safe_path(root, name, resource=True)

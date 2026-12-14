@@ -9,7 +9,8 @@ from unittest.mock import Mock, patch
 import sys
 from test_server_remote import ServerFixture
 from server import credentials, database, devices
-from client.providers import resources as r, third_party
+from client.resources import policy as third_party, upstream, transaction
+from client.resources.update import update
 from client.config.identity import initialize
 from client.transport.remote_errors import RemoteError
 from client.storage.filesystem import atomic_stream
@@ -136,15 +137,15 @@ class Resources(unittest.TestCase):
             return "f" * 40, {"default.yaml": dict(sha=sha, size=len(self.data))}
 
         for mock in (
-            patch.object(third_party, "github_index", index),
-            patch.object(third_party, "get_bytes", lambda *args: self.data),
+            patch.object(upstream, "github_index", index),
+            patch.object(upstream, "get_bytes", lambda *args: self.data),
             patch("client.maintenance.lock.Path.home", return_value=root),
         ):
             mock.start()
             self.addCleanup(mock.stop)
 
     def update(self, **kw):
-        return r.update(
+        return update(
             self.cfg,
             self.target,
             self.state,
@@ -224,14 +225,29 @@ class Resources(unittest.TestCase):
             self.update()
         self.assertEqual(self.file.read_bytes(), previous)
         self.assertTrue((self.state / "transaction.json").exists())
-        r.recover(self.target, self.state, lambda: "success")
+        transaction.recover(self.target, self.state, lambda: "success")
         self.assertFalse((self.state / "transaction.json").exists())
+
+    def test_recovery_waits_for_writer_and_rechecks_idle(self):
+        from client.storage.file_lock import lock_exclusive
+        self.deployer.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.update()
+        with (self.state / 'lock').open('a') as lock:
+            lock_exclusive(lock)
+            with self.assertRaises(OSError):
+                transaction.resume(self.target, self.state, self.deployer, lambda: True)
+        self.assertFalse(transaction.resume(self.target, self.state, self.deployer,
+                                            Mock(side_effect=[True, False])))
+        self.assertTrue(transaction.pending(self.state))
+        self.assertTrue(transaction.resume(self.target, self.state, lambda: 'success', lambda: True))
+        self.assertFalse(self.file.exists())
 
     def test_interrupted_new_install(self):
         self.deployer.side_effect = KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
             self.update()
-        r.recover(self.target, self.state, lambda: "success")
+        transaction.recover(self.target, self.state, lambda: "success")
         self.assertFalse(self.file.exists())
 
     def test_model_cache_and_missing_digest(self):
@@ -239,7 +255,7 @@ class Resources(unittest.TestCase):
 
         data = b"binary\x00model"
         asset = dict(
-            name=r.MODEL,
+            name=third_party.MODEL,
             id=12,
             size=len(data),
             digest="sha256:" + hashlib.sha256(data).hexdigest(),
@@ -248,32 +264,32 @@ class Resources(unittest.TestCase):
         response.url = "https://example.test/asset"
         with (
             patch.object(
-                third_party,
+                upstream,
                 "get_bytes",
                 side_effect=lambda *args: json.dumps(dict(assets=[asset])).encode(),
             ),
             patch.object(
-                r.urllib.request, "urlopen", return_value=response
+                upstream.urllib.request, "urlopen", return_value=response
             ) as download,
         ):
             for _ in range(2):
-                r.model(self.cfg, self.state, self.target)
+                upstream.model(self.cfg, self.state, self.target)
             download.assert_called_once()
             asset["digest"] = None
             with self.assertRaises(ValueError):
-                r.model(self.cfg, self.state, self.target)
-        self.assertEqual((self.state / r.MODEL).read_bytes(), data)
+                upstream.model(self.cfg, self.state, self.target)
+        self.assertEqual((self.state / third_party.MODEL).read_bytes(), data)
 
     def test_bad_model(self):
         self.file.write_bytes(b"old")
         with self.assertRaises(ValueError):
             atomic_stream(self.file, io.BytesIO(b"bad"), 3, "0" * 64)
         self.assertEqual(self.file.read_bytes(), b"old")
-        self.assertTrue(r.seed("lua/cold_word_drop/drop_words.lua"))
+        self.assertTrue(third_party.seed("lua/cold_word_drop/drop_words.lua"))
         for n in [
             "custom_phrase.txt",
             "lua/hx_preferences.lua",
             "default.custom.yaml",
             "grammar.yaml",
         ]:
-            self.assertFalse(r.allowed(n))
+            self.assertFalse(third_party.allowed(n))

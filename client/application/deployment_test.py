@@ -2,9 +2,9 @@
 import json
 from client.config.automation import load as load_automation
 from client.config.manifest import load_scope
-from client.maintenance.deployment import deploy
+from client.deployment.manager import deploy
 from client.platforms.platform_execution import get_executor
-from client.providers.third_party import load_config
+from client.resources.policy import load_config
 from client.storage.filesystem import atomic_write
 from client.storage.config_paths import safe_path
 
@@ -15,9 +15,11 @@ def run(args, target, state):
     policy = dict(load_automation(args.automation_config)['deployment'], enabled=True)
     watched = policy['watch_files']
     third = load_config(args.third_party_config, names + watched)
-    from client.providers.resources import names as resource_names
-    if (state/'third-party/transaction.json').exists():raise ValueError('请先恢复资源事务')
-    resources = watched + (names if scope['enabled'] else []) + (resource_names(third) if third['enabled'] else [])
+    from client.deployment.manager import observed_files
+    from client.resources.transaction import pending
+    if pending(state / "third-party"):
+        raise ValueError("请先恢复资源事务")
+    resources = observed_files(scope, policy, third)
     if not resources:
         raise ValueError('没有启用的受管部署资源')
     report = {'version': 1, 'operation': 'deploy-now', 'status': 'pending'}

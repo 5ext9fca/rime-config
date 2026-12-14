@@ -31,7 +31,7 @@ def run_cycle(
             sys.stdout = sys.stderr = DailyLog(state / "logs", automation["logs"])
         else:
             sys.stdout.policy = automation["logs"]
-    from client.providers.third_party import load_config, RefreshError
+    from client.resources.policy import load_config, RefreshError
 
     third_party_config = load_config(
         args.third_party_config, scope + automation["deployment"]["watch_files"]
@@ -120,19 +120,17 @@ def run_cycle(
         else "snapshots-only",
         automation=automation,
     )
-    from client.providers import resources
-    from client.maintenance.deployment import deploy
+    from client.resources import policy as resources, transaction
+    from client.resources.update import update
+    from client.deployment.manager import observed_files
+    from client.deployment.manager import deploy
     from client.platforms.platform_execution import get_executor
 
     third_state = state / "third-party"
     if (check or adopt) and not third_party_config["enabled"]:
         raise ValueError("请启用完整资源管理")
     policy = automation["deployment"]
-    observed = (
-        policy["watch_files"]
-        + (scope if config_scope["enabled"] else [])
-        + (resources.names(third_party_config) if third_party_config["enabled"] else [])
-    )
+    observed = observed_files(config_scope, policy, third_party_config)
 
     def install():
         return deploy(
@@ -148,7 +146,7 @@ def run_cycle(
         plan["steps"][2]["details"] = {
             "mode": "full",
             "resources": resources.names(third_party_config),
-            "recovery": (third_state / "transaction.json").exists(),
+            "recovery": transaction.pending(third_state),
             "review": (third_state / "review.json").exists(),
         }
         if config_scope["enabled"] and scope and not args.third_party_only:
@@ -168,28 +166,15 @@ def run_cycle(
         return 0
 
     recovery_pending = False
-    if not args.dry_run and (third_state / "transaction.json").exists():
+    if not args.dry_run and transaction.pending(third_state):
         if check:
             raise ValueError("请先恢复资源事务")
-        from client.maintenance.lock import maintenance_lock
-        from client.storage.file_lock import lock_exclusive
-
         try:
-            with (
-                safe_path(third_state, "lock").open("a") as stream,
-                maintenance_lock(target),
-            ):
-                lock_exclusive(stream)
-                if (
-                    policy["enabled"]
-                    and get_executor()
-                    .observe_idle(policy["idle_seconds"])
-                    .permits_maintenance
-                ):
-                    resources.recover(target, third_state, install)
+            transaction.resume(target, third_state, install, lambda: policy["enabled"] and
+                               get_executor().observe_idle(policy["idle_seconds"]).permits_maintenance)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             print("资源恢复失败，保留备份和事务：" + str(exc), file=sys.stderr)
-        recovery_pending = (third_state / "transaction.json").exists()
+        recovery_pending = transaction.pending(third_state)
         if recovery_pending and native:
             # Continue cloud transport but never export unverified native output.
             from client.native.outcome import NativeOutcome
@@ -256,7 +241,7 @@ def run_cycle(
             return {"status": "blocked", "reason": "resource-recovery"}
         try:
             if not args.dry_run and third_party_config["enabled"]:
-                result = resources.update(
+                result = update(
                     third_party_config,
                     target,
                     third_state,

@@ -95,7 +95,8 @@ class ClientRetentionTests(unittest.TestCase):
         self.assertEqual(plan['version'],7)
         handlers={k:lambda:{'status':'success','reason':'okay'} for k in plans.STAGES_V7}
         handlers['remote-sync']=lambda:{'status':'failed','reason':'offline'}
-        result=plans.execute_workflow(plan,handlers)
+        from client.application.execution import execute_workflow
+        result=execute_workflow(plan,handlers)
         self.assertEqual(result['steps'][-1]['status'],'success')
 
 

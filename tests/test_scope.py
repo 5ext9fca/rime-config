@@ -74,7 +74,7 @@ class ScopeTests(unittest.TestCase):
             else:
                 raise KeyboardInterrupt
         with patch.object(sys, 'argv', argv), \
-             patch('client.maintenance.deployment.deploy', return_value='unchanged') as deploy, \
+             patch('client.deployment.manager.deploy', return_value='unchanged') as deploy, \
              patch('client.application.dictionaries.exchange', return_value=(unittest.mock.Mock(application={}), {})) as exchange, patch.object(runtime.time, 'sleep', side_effect=sleep), \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(), 0)

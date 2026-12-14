@@ -53,7 +53,7 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_deployment_keeps_native_receipt_when_resource_recheck_fails(self):
         import json,tempfile
-        from client.maintenance.deployment import deploy
+        from client.deployment.manager import deploy
         class Executor:
             def deploy(self,target,policy,session):
                 (target/'a.yaml').unlink()

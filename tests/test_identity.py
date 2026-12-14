@@ -157,7 +157,7 @@ class IdentityTests(unittest.TestCase):
         with (
             patch.object(sys, "argv", argv),
             patch.object(remote, "synchronize", return_value="planned") as synchronize,
-            patch("client.providers.resources.update"),
+            patch("client.resources.update.update"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(cli.main(), 0)
