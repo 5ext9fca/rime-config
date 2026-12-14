@@ -78,7 +78,7 @@ class PlanTests(unittest.TestCase):
             token='secret-test-only-'+'x'*40
             identity.write_text(json.dumps({'version':1,'installation_id':'test','token':token,'target':str(target)}))
             remote=root/'remote.json'
-            remote.write_text(json.dumps({'enabled':True,'url':'https://invalid.test/rime/v1/state','interval_seconds':60,'retry_seconds':30,'timeout_seconds':1}))
+            remote.write_text(json.dumps({'enabled':True,'url':'https://invalid.test/rime/v1/state','interval_seconds':60,'retry_seconds':30,'auto_expand_dictionaries':False,'token_refresh_seconds':0,'timeout_seconds':1}))
             manifest=root/'manifest.json'
             manifest.write_text(json.dumps({'version':1,'configuration':{'enabled':True,'files':['custom_phrase.txt']},
                                             'dictionaries':{'enabled':True,'names':['old']}}))

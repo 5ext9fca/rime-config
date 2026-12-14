@@ -39,11 +39,8 @@ def load_paths(path):
             raise ValueError('发现标记路径无效')
     if not isinstance(config['candidates'], dict):
         raise ValueError('candidates 必须是平台路径映射')
-    # Migrate an old shared configuration without retaining WSL discovery.
-    config['candidates'].pop('wsl',None)
-    if set(config['candidates']) not in ({'macos','linux'},{'windows','macos','linux'}):
-        raise ValueError('candidates 必须配置 macos、linux，可另加 windows')
-    config['candidates'].setdefault('windows',['{windows_appdata}/Rime'])
+    if set(config['candidates']) != {'windows','macos','linux'}:
+        raise ValueError("candidates 必须配置 windows、macos、linux")
     allowed = {'home', 'xdg_config_home', 'xdg_data_home', 'windows_appdata'}
     for entries in config['candidates'].values():
         if not isinstance(entries, list) or not all(isinstance(v, str) and v for v in entries):
@@ -97,6 +94,8 @@ def resolve_target(config, memory_path, explicit=None, identity_target=None, red
     memory = json.loads(memory_path.read_text(encoding='utf-8')) if memory_path.exists() else {'version': 1, 'targets': {}}
     if not isinstance(memory, dict) or set(memory) != {'version', 'targets'} or memory['version'] != 1 or not isinstance(memory['targets'], dict):
         raise ValueError('路径记忆文件无效')
+    if set(memory['targets']) - {'windows','macos','linux'}:
+        raise ValueError("路径记忆包含不支持的平台")
     if explicit is not None:
         return existing_target(explicit), 'explicit'
     if not rediscover:

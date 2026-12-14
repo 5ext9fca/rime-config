@@ -2,6 +2,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 from unittest.mock import patch
 import subprocess
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -50,8 +51,8 @@ class DictionaryTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), snapshot('a'))
 
     def test_dry_run_never_invokes_native_hook(self):
-        with patch.object(d.subprocess, 'run') as run:
-            self.assertEqual(self.exchange(dry_run=True, command='["native-sync"]'), (1, 1))
+        with patch.object(Mock(), 'run') as run:
+            self.assertEqual(self.exchange(dry_run=True, native=Mock(run=run)), (1, 1))
             run.assert_not_called()
         self.assertFalse(self.state.exists())
         self.assertFalse((self.local / 'b').exists())
@@ -61,14 +62,14 @@ class DictionaryTests(unittest.TestCase):
         def native(*args, **kwargs):
             self.assertTrue((self.local / 'b/luna_pinyin.userdb.txt').exists())
             self.write(self.local / 'a/luna_pinyin.userdb.txt', snapshot('a', '合并'))
-        with patch.object(d.subprocess, 'run', side_effect=native):
-            self.exchange(command='["native-sync"]')
+        with patch.object(Mock(), 'run', side_effect=native) as run:
+            self.exchange(native=Mock(run=run))
         self.assertEqual((self.store / 'a/luna_pinyin.userdb.txt').read_bytes(), snapshot('a', '合并'))
 
     def test_failed_hook_does_not_publish(self):
-        with patch.object(d.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'native')):
+        with patch.object(Mock(), 'run', side_effect=subprocess.CalledProcessError(1, 'native')) as run:
             with self.assertRaises(subprocess.CalledProcessError):
-                self.exchange(command='["native-sync"]')
+                self.exchange(native=Mock(run=run))
         self.assertFalse((self.store / 'a').exists())
 
     def test_invalid_snapshot_or_device_rejected(self):
@@ -98,17 +99,10 @@ class DictionaryTests(unittest.TestCase):
         self.assertFalse((self.store / 'a/other.userdb.txt').exists())
 
     def test_empty_scope_no_writes_or_hook(self):
-        with patch.object(d.subprocess, 'run') as run:
-            self.assertEqual(self.exchange(names=[], command='["native-sync"]'), (0, 0))
+        with patch.object(Mock(), 'run') as run:
+            self.assertEqual(self.exchange(names=[], native=Mock(run=run)), (0, 0))
             run.assert_not_called()
         self.assertFalse(self.state.exists())
-
-    def test_native_hook_only_gets_selected_names(self):
-        with patch.object(d.subprocess, 'run') as run:
-            self.exchange(names=['luna_pinyin'], command='["native-sync", "--dictionary", "{dictionary}"]')
-            run.assert_called_once_with(['native-sync', '--dictionary', 'luna_pinyin'], check=True, timeout=300)
-        with self.assertRaises(ValueError):
-            self.exchange(names=['luna_pinyin'], command='["sync-everything"]')
 
     def test_scope_shrink_retains_existing_snapshots(self):
         self.exchange(names=['luna_pinyin'])

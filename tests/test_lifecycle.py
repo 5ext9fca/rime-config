@@ -91,11 +91,13 @@ class AutomationTests(unittest.TestCase):
             m=p.with_suffix('.manifest.json');m.write_text(json.dumps({'version':1,'status':'complete','created_at':1,'files':{p.name:backups.file_hash(p)}}));os.utime(m,(1,1))
         keep=folder/'accepted-original.sqlite3';keep.write_bytes(b'manual');os.utime(keep,(1,1))
         policy={'enabled':True,'interval_seconds':10,'retention_days':30,'keep_minimum':3}
-        backups.backups(database,policy,now=time.time())
-        auto=list(folder.glob('auto-*.sqlite3'));self.assertEqual(len(auto),3);self.assertTrue(keep.exists())
+        settings=self.root/'settings.json'
+        settings.write_text(json.dumps({'scope':str(Path(__file__).resolve().parents[1]/'sync-manifest.json')}))
+        backups.backups(database,policy,settings_path=settings,now=time.time())
+        auto=list(folder.glob('auto-*.sqlite3'));self.assertEqual(len(auto),6);self.assertTrue(keep.exists())
         new=max(auto,key=lambda p:p.stat().st_mtime)
         with closing(sqlite3.connect(new)) as db, db:self.assertEqual(db.execute('SELECT value FROM payload').fetchone()[0],'protected')
-        backups.backups(database,policy,now=time.time());self.assertEqual(len(list(folder.glob('auto-*.sqlite3'))),3)
+        backups.backups(database,policy,settings_path=settings,now=time.time());self.assertEqual(len(list(folder.glob('auto-*.sqlite3'))),6)
 
     def test_deploy_retry_durable_and_no_duplicate_success(self):
         target=self.root/'rime';target.mkdir();(target/'a.yaml').write_text('a')

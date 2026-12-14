@@ -79,7 +79,7 @@ def initialize(
     import secrets
     from client.project import DEFAULTS
     from client.storage.file_lock import lock_exclusive
-    from client.transport.http_transport import load_remote, request, validate_remote
+    from client.transport.http_transport import VersionError, load_remote, request, validate_remote
     from client.transport.remote_errors import RemoteError, RevisionChanged
 
     path = Path(path).expanduser().absolute()
@@ -163,6 +163,8 @@ def initialize(
                 or not result.get("user")
             ):
                 raise ValueError("服务端设备不匹配")
+        except VersionError as exc:
+            raise ValueError(str(exc)) from exc
         except RevisionChanged as exc:
             raise ValueError("设备 ID 已占用或超出注册限制") from exc
         except RemoteError as exc:

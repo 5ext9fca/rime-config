@@ -97,7 +97,7 @@ def maintenance_steps(automation, phrase, third_party, third_party_only):
 
 
 def workflow(platform, *, remote, configuration, dictionaries, store, third_party,
-             third_party_only=False, resource_mode='dictionary', native_backend='snapshots-only', automation=None):
+             third_party_only=False, resource_mode='full', native_backend='snapshots-only', automation=None):
     remote = remote and not third_party_only
     config = configuration and not third_party_only
     exchange = dictionaries and store and not remote and not third_party_only

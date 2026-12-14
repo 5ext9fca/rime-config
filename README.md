@@ -45,35 +45,24 @@ rime-sync run
 
 init 仅在使用云同步时需要。离线管理可先创建个人短语源，或使用 `rime-sync resources update` 独立安装资源。run 按周期运行一轮，sync 立即发起云同步并保留其余周期策略。watch 持续运行，可用 --sync-on-start 强制首轮同步。run、sync、watch 可用 --refresh-resources 强制首轮检查上游。watch、plan 和 service install 可用 --resources-only 限制为资源维护。
 
-### 从 1.0 升级到直接同步
+### 升级到 1.2.0
 
-先记录原服务参数，停止后台服务和手动 watch，再升级工具。首次同步以实际目录为准。即使旧副本仍有内容，实际文件缺失也可能向云端传播删除，请先核对实际文件。
+1.2.0 开始双向校验版本。1.x 系列最低为 1.2.0，后续仅允许同一大版本互通。公网地址不变。先备份实际短语、私有配置及同步状态，记录后台服务参数，停止服务和手动 watch。已注册的设备保留身份、令牌和基线，无需重新 init。仍依赖独立短语副本的设备须先在 1.1.0 完成目录切换。
 
 ```bash
 rime-sync service uninstall
-uv tool install --force .
-rime-sync migrate --dry-run
-rime-sync migrate
-rime-sync plan --json
-rime-sync service install --native-sync-builtin
+uv tool install --force git+https://github.com/5ext9fca/rime-config.git@v1.2.0
+rime-sync --version
 ```
 
-示例在源码根目录执行，最后一步按平台恢复原参数。使用自定义配置、状态或同步目录时迁移也需传入对应参数。迁移全程离线，将实际短语、旧短语及原绑定备份到私有状态目录的 `direct-migration/`，完成后移除旧短语副本和旧应用清单。不会用副本覆盖实际目录。中断后使用相同参数重试。新设备无需迁移。
+对照模板补齐已有配置，保留自己的地址、目录和周期。
 
-### 从旧工作副本迁移
+- [remote.json](remote.json.example) 必须包含 `token_refresh_seconds`（建议 2592000，0 关闭）和 `auto_expand_dictionaries`（建议 true）。删除 token_env，使用本机设备身份。
+- [automation.json](automation.json) 必须包含 backups 和 deployment.watch_files，移除 linux_theme。
+- [paths.json](paths.json) 必须声明 windows、macos、linux，路径记忆中也不能含 wsl。
+- [第三方清单](third-party.json) 仅支持完整 v2 格式。自定义短语是同步清单唯一允许的配置文件。请检查上游和可执行 Lua，再启用资源更新。
 
-在切换源码前备份旧程序和服务定义。使用实际旧连接文件，若旧服务使用 remote.local.json 就选择该文件。先预览，再停止旧服务和手动 watch 进程，执行正式迁移。Windows 请替换绝对路径。
-
-```bash
-rime-sync migrate --from ~/rime-config --remote-config ~/rime-config/remote.local.json --dry-run
-rime-sync service uninstall
-rime-sync migrate --from ~/rime-config --remote-config ~/rime-config/remote.local.json
-rime-sync plan --json
-rime-sync service install --native-sync-builtin
-rime-sync service status
-```
-
-示例适用于 macOS 和 Ubuntu Fcitx5。Windows 按下文使用 --weasel-deployer。自定义状态、设备和原生同步目录需沿用原参数。迁移保留设备身份与同步状态，直接绑定实际目录。旧短语备份后移除，其他旧文件保留。旧端请勿再运行。遇到绑定冲突先核对路径和备份，不要重新注册或清空基线。
+用 `rime-sync plan --json` 检查配置，再按原参数重装服务。macOS 示例为 `rime-sync service install --native-sync-builtin --interval 5`。逐词典命令已移除，Windows 使用下文的小狼毫入口。若版本不匹配，请升级两端，保留待确认提交和冲突记录。
 
 ### 配置与升级
 
@@ -93,7 +82,7 @@ rime-sync service status
 
 Linux 检查 `.config/fcitx5/rime`、`.local/share/fcitx5/rime`、`.config/ibus/rime` 和 `.config/fcitx/rime`。有多个 `installation.yaml` 时默认跳过，在 chezmoi 配置的 `[data]` 下设置 `rimeTarget = ".config/fcitx5/rime"` 等相对路径。重定向的 APPDATA 或 XDG 根目录需在 dotfiles 中显式适配目标和选择规则。`--target` 只影响本服务。
 
-升级前停止旧服务，私有备份项目配置、实际个人文件和同步状态。核对未完成提交及冲突，将修改迁到 dotfiles。保留短语源、词典及同步基线。迁移不会清除 Git 历史中的旧示例。本次迁移沿用原服务端协议。
+升级前停止旧服务，私有备份项目配置、实际个人文件和同步状态。核对未完成提交及冲突，将修改迁到 dotfiles。保留短语源、词典及同步基线。迁移不会清除 Git 历史中的旧示例。
 
 ### 选择或迁移输入法目录
 
@@ -152,7 +141,7 @@ rime-sync deploy
 
 ## 3. 启用多设备云同步
 
-按[服务端指南](server/README.md)为同一用户的设备生成一个统一注册令牌。每台设备使用本机 Rime 生成的唯一安装 ID。已有设备由管理员一次性迁移，保留原身份文件。
+按[服务端指南](server/README.md)为同一用户的设备生成一个统一注册令牌。每台设备使用本机 Rime 生成的唯一安装 ID。已注册设备保留原身份文件。
 
 ```bash
 rime-sync init
@@ -211,7 +200,7 @@ rime-sync sync --resolve local
 
 ## 4. 第三方资源升级
 
-默认每天检查 [雾凇 main](https://github.com/iDvel/rime-ice) 和[万象简体 LTS](https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS)，失败 15 分钟后重试。新机首次正常运行自动下载，空闲后备份、安装并部署。请预留模型、暂存和备份空间。跟踪 main 会自动运行该上游的 Lua，请仅配置可信仓库。关闭 third-party.json 的 enabled 可停止管理，model.enabled 单独控制模型。旧版纯词典清单保留原行为。
+默认每天检查 [雾凇 main](https://github.com/iDvel/rime-ice) 和[万象简体 LTS](https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS)，失败 15 分钟后重试。新机首次正常运行自动下载，空闲后备份、安装并部署。请预留模型、暂存和备份空间。跟踪 main 会自动运行该上游的 Lua，请仅配置可信仓库。关闭 third-party.json 的 enabled 可停止管理，model.enabled 单独控制模型。
 
 旧机先让 chezmoi 停止分发 melt_eng 和 radical_pinyin 两个基础方案，保留个人补丁。确认个人修改已迁入补丁后操作。
 

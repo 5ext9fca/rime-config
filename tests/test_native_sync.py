@@ -135,12 +135,10 @@ class NativeSyncTests(unittest.TestCase):
             self.assertEqual(restarted.run(names,now=10901)['status'],'success')
             self.assertTrue(restarted.publish_allowed)
 
-    def test_legacy_success_migrates_without_immediate_maintenance(self):
+    def test_missing_schedule_stops(self):
         names=self.native.prepare()['dictionaries']['names']
         (self.native.state/'latest.json').write_text(json.dumps({'status':'success','completed_at':10000}))
-        with patch.object(self.native,'execute') as run:
-            self.assertEqual(self.native.run(names,now=10030)['reason'],'interval')
-            run.assert_not_called()
+        with self.assertRaises(ValueError):self.native.run(names,now=10030)
 
     def test_unix_idle_deferred_receipt_does_not_claim_import(self):
         names=self.native.prepare()['dictionaries']['names']

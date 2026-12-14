@@ -34,7 +34,7 @@ def backup_entry(manifest):
         expected={prefix+'.sqlite3',prefix+'.settings.json',prefix+'.scope.json'}
         files=value['files']
         if (value.get('version')!=1 or value.get('status')!='complete' or not isinstance(files,dict)
-                or set(files) not in ({prefix+'.sqlite3'},expected)):
+                or set(files) != expected):
             return None
         stamp=value['created_at']
         if type(stamp) not in (int,float) or not math.isfinite(stamp) or stamp<=0:return None
@@ -44,7 +44,7 @@ def backup_entry(manifest):
     except (OSError,ValueError,KeyError,TypeError,AttributeError):return None
 
 
-def backups(database, policy, now=None, settings_path=None, force=False):
+def backups(database, policy, *, settings_path, now=None, force=False):
     from client.storage.file_lock import lock_exclusive
     from client.storage.config_paths import safe_path
     validate_backup_policy(policy)
@@ -53,10 +53,10 @@ def backups(database, policy, now=None, settings_path=None, force=False):
     with path.open('a') as lock:
         try:lock_exclusive(lock)
         except OSError:return {'status':'busy'}
-        return _backups_locked(database,policy,now,settings_path,force)
+        return _backups_locked(database,policy,now=now,settings_path=settings_path,force=force)
 
 
-def _backups_locked(database, policy, now=None, settings_path=None, force=False):
+def _backups_locked(database, policy, *, settings_path, now=None, force=False):
     """Publish a verified complete backup set, then prune only complete sets."""
     validate_backup_policy(policy)
     if not policy['enabled']:return {'status':'disabled'}
@@ -68,7 +68,7 @@ def _backups_locked(database, policy, now=None, settings_path=None, force=False)
     with closing(sqlite3.connect(database,timeout=20)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         row=db.execute("SELECT timestamp FROM maintenance WHERE key='backup'").fetchone()
-        required_format=2 if settings_path is not None else 1
+        required_format=2
         saved_format=db.execute("SELECT timestamp FROM maintenance WHERE key='backup-format'").fetchone()
         if not force and row and saved_format and saved_format[0]>=required_format and now-row[0]<policy['interval_seconds']:
             return {'status':'not-due','last_success_at':row[0]}
@@ -77,15 +77,13 @@ def _backups_locked(database, policy, now=None, settings_path=None, force=False)
         db.execute("INSERT OR REPLACE INTO maintenance VALUES ('backup-running',?)",(now,))
     temp=root/('auto-'+str(time.time_ns())+'.tmp')
     try:
-        settings_data=scope_data=None
-        if settings_path is not None:
-            settings_path=Path(settings_path)
-            settings_data=settings_path.read_bytes()
-            settings=json.loads(settings_data)
-            scope_path=(settings_path.parent/settings['scope']).resolve()
-            from client.core.scope import load_scope
-            load_scope(scope_path)
-            scope_data=scope_path.read_bytes()
+        settings_path=Path(settings_path)
+        settings_data=settings_path.read_bytes()
+        settings=json.loads(settings_data)
+        scope_path=(settings_path.parent/settings['scope']).resolve()
+        from client.core.scope import load_scope
+        load_scope(scope_path)
+        scope_data=scope_path.read_bytes()
         # Restrict permissions before SQLite writes any private content.
         fd=os.open(temp,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd)
         deadline=time.monotonic()+300
@@ -94,14 +92,13 @@ def _backups_locked(database, policy, now=None, settings_path=None, force=False)
         with closing(sqlite3.connect(database)) as source, closing(sqlite3.connect(temp)) as dest:
             source.backup(dest,pages=256,progress=progress)
             if dest.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('Backup integrity failure')
-        if settings_path is not None and (settings_path.read_bytes()!=settings_data or scope_path.read_bytes()!=scope_data):
+        if (settings_path.read_bytes()!=settings_data or scope_path.read_bytes()!=scope_data):
             raise ValueError('Server configuration changed during backup')
         with temp.open('r+b') as stream:os.fsync(stream.fileno())
         final=temp.with_suffix('.sqlite3');os.replace(temp,final)
         paths=[final]
-        if settings_data is not None:
-            for suffix,data in (('.settings.json',settings_data),('.scope.json',scope_data)):
-                p=temp.with_suffix(suffix);atomic_write(p,data);paths.append(p)
+        for suffix,data in (('.settings.json',settings_data),('.scope.json',scope_data)):
+            p=temp.with_suffix(suffix);atomic_write(p,data);paths.append(p)
         manifest=temp.with_suffix('.manifest.json')
         atomic_write(manifest,json.dumps({'version':1,'status':'complete','created_at':now,
             'files':{p.name:file_hash(p) for p in paths}},indent=2).encode())

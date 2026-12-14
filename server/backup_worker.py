@@ -18,7 +18,7 @@ from client.storage.filesystem import atomic_write
 def settings(path):
     path=Path(path)
     value=json.loads(path.read_text())
-    policy=validate_backup_policy(value.get('backups',{'enabled':False,'interval_seconds':86400,'retention_days':30,'keep_minimum':7}))
+    policy=validate_backup_policy(value['backups'])
     return (path.parent/value['database']).resolve(),policy
 
 
@@ -47,10 +47,10 @@ def healthy(path,poll_seconds):
 
 
 def execute(args,parser):
-    args.once=args.action=='run'
-    args.health=args.action=='health'
-    if args.poll_seconds<1 or (args.force and not args.once):parser.error('--force requires --once; poll interval must be positive')
-    if args.health:
+    once=args.action=='run'
+    health=args.action=='health'
+    if args.poll_seconds<1 or (args.force and not once):parser.error('--force requires backup run; poll interval must be positive')
+    if health:
         try:return 0 if healthy(args.settings,args.poll_seconds) else 1
         except (OSError,ValueError,KeyError):return 1
     stop=threading.Event()
@@ -58,11 +58,11 @@ def execute(args,parser):
     while not stop.is_set():
         try:
             result=tick(args.settings,args.force)
-            if args.once or result['status']=='success':print(json.dumps(result),flush=True)
-            if args.once:return 0
+            if once or result['status']=='success':print(json.dumps(result),flush=True)
+            if once:return 0
         except Exception as exc:
             print(json.dumps({'status':'failed','error_type':type(exc).__name__}),flush=True)
-            if args.once:return 1
+            if once:return 1
         stop.wait(args.poll_seconds)
     return 0
 

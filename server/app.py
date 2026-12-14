@@ -10,6 +10,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from client.version import HEADER, INFO, __version__, compatible
 from server import credentials, database, scopes, backups
 from client.core.scope import load_scope, phrase_files
 from client.core.dictionary_format import component, validate_snapshot
@@ -35,14 +36,14 @@ def create_app(settings_path=None):
     path = Path(settings_path or os.environ.get('RIME_SETTINGS', '/config/settings.json'))
     settings = json.loads(path.read_text())
     required = {'database', 'scope', 'max_request_bytes', 'max_state_bytes', 'users'}
-    if not required <= set(settings) or set(settings)-required-{'auto_expand_dictionaries','max_dictionaries','backups'}:
+    if set(settings)!=required|{'auto_expand_dictionaries','max_dictionaries','backups'}:
         raise ValueError('Invalid server settings fields')
     for key in ('max_request_bytes', 'max_state_bytes'):
         if type(settings[key]) is not int or settings[key] <= 0:
             raise ValueError('Invalid size limit')
-    auto_expand = settings.get('auto_expand_dictionaries', False)
-    max_dictionaries = settings.get('max_dictionaries', 128)
-    backup_policy = settings.get('backups', {'enabled': False, 'interval_seconds': 86400, 'retention_days': 30, 'keep_minimum': 7})
+    auto_expand = settings['auto_expand_dictionaries']
+    max_dictionaries = settings['max_dictionaries']
+    backup_policy = settings['backups']
     if type(auto_expand) is not bool or type(max_dictionaries) is not int or not 1 <= max_dictionaries <= 1024:
         raise ValueError('Invalid scope expansion policy')
     if (not isinstance(backup_policy, dict) or set(backup_policy) != {'enabled','interval_seconds','retention_days','keep_minimum'}
@@ -57,11 +58,10 @@ def create_app(settings_path=None):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(db_path)) as db, db:
         db.execute('PRAGMA journal_mode=WAL')
+        existing = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if existing and not {"states","credentials","enrollment","reserved_tokens","registration_limit","dictionary_scopes","maintenance"} <= existing:
+            raise ValueError("Unsupported database schema")
         database.initialize(db)
-        if not db.execute("SELECT 1 FROM maintenance WHERE key='devices-v2'").fetchone():
-            if db.execute('SELECT 1 FROM credentials').fetchone():
-                raise ValueError('Migrate legacy credentials first')
-            db.execute("INSERT OR IGNORE INTO maintenance VALUES('devices-v2',1)")
         db.execute('CREATE TABLE IF NOT EXISTS states (user TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL)')
 
     def transact(device, token, patch=None):
@@ -111,7 +111,7 @@ def create_app(settings_path=None):
         def reply(status, value):
             data = json.dumps(value, ensure_ascii=False).encode()
             statuses = {200: 'OK', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 411: 'Length Required', 413: 'Content Too Large', 415: 'Unsupported Media Type', 429: 'Too Many Requests', 503: 'Service Unavailable'}
-            start_response(f'{status} {statuses[status]}', [('Content-Type', 'application/json; charset=utf-8'), ('Content-Length', str(len(data))), ('Cache-Control', 'private, no-store'), ('X-Content-Type-Options', 'nosniff')])
+            start_response(f'{status} {statuses[status]}', [(HEADER, __version__), ('Content-Type', 'application/json; charset=utf-8'), ('Content-Length', str(len(data))), ('Cache-Control', 'private, no-store'), ('X-Content-Type-Options', 'nosniff')])
             return [data]
         try:
             route = environ.get('PATH_INFO', '')
@@ -122,7 +122,11 @@ def create_app(settings_path=None):
                 clean(db_path.parent / "logs", {"enabled": True, "retention_days": 30})
                 with closing(sqlite3.connect(db_path)) as db, db:
                     db.execute("SELECT 1 FROM states LIMIT 1")
-                return reply(200, {"status": "ok"})
+                return reply(200, {"status": "ok", **INFO})
+            if route.startswith("/rime/") and not compatible(environ.get("HTTP_X_RIME_SYNC_VERSION")):
+                return reply(400, {"error":"unsupported_version", **INFO})
+            if route == "/rime/v1/version":
+                return reply(200, INFO) if method == "GET" else reply(405, {"error":"Use GET"})
             if route == "/rime/v1/devices/register":
                 if method != "POST":
                     return reply(405, {"error": "Use POST"})

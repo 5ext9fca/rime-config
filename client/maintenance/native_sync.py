@@ -167,12 +167,9 @@ class FullNativeSync:
         if schedule and schedule.get('binding') != binding:
             raise ValueError('原生调度状态属于其他入口或目录，请使用独立状态目录')
         if not schedule:
-            old = checked(self.state / 'latest.json')
-            last = json.loads(old.read_text(encoding='utf-8')) if old.exists() else {}
-            stamp = last.get('completed_at', 0)
-            schedule = {'binding': binding, 'last_attempt': stamp,
-                        'last_success': stamp if last.get('status') == 'success' else 0,
-                        'unsafe': last.get('status') in ('failed', 'running')}
+            if checked(self.state / 'latest.json').exists():
+                raise ValueError("原生调度状态缺失，请核对备份")
+            schedule = {'binding': binding, 'last_attempt': 0, 'last_success': 0, 'unsafe': False}
         return path, schedule
 
     def preview(self, names):

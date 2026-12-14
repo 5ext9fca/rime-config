@@ -41,6 +41,6 @@ def load_scope(path):
                 component(name)
                 if '.userdb' in name.casefold():
                     raise ValueError('词典名称不应包含 .userdb 后缀')
-    # Legacy v1 manifests may list other files. Never authorize them.
-    value['configuration']['files'] = [n for n in value['configuration']['files'] if n == PHRASE]
+    if set(value["configuration"]["files"]) - {PHRASE}:
+        raise ValueError("配置同步仅允许 custom_phrase.txt")
     return value

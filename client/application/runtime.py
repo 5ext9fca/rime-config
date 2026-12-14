@@ -15,10 +15,6 @@ def run(args):
             from client.services.service import manage
 
             return manage(args.action, args, None)
-        if args.command == "migrate":
-            from client.application.migration import migrate
-
-            return migrate(args)
         from client.project import template
 
         paths_input = args.paths_config or args.config_dir / "paths.json"

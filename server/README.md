@@ -14,7 +14,7 @@ test -e settings.json || cp settings.example.json settings.json
 test -e .env || cp .env.example .env
 ```
 
-新部署在 settings.json 的 users 中填写用户 ID 列表。已有部署先执行下文迁移，保留旧设置直至迁移成功。
+新部署在 settings.json 的 users 中填写用户 ID 列表。已有部署先核对下方版本要求并备份。
 
 数据库及清单路径使用示例中的容器路径。客户端和服务端均读取各自的 `sync-manifest.json`；客户端请求的有效范围必须是服务端允许范围的子集。修改静态范围后同步两端清单并重建容器；动态词典扩展见下文。
 
@@ -52,7 +52,7 @@ handle /rime/* {
 
 保留 `/rime/` 前缀，不使用 `handle_path`。不要新增另一个占用 80/443 的代理容器。网络与转发方式参见 [Docker external network 文档](https://docs.docker.com/reference/compose-file/networks/#external) 和 [Caddy reverse_proxy 文档](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)。现有公共站点应已经配置有效 TLS 证书；客户端强制 HTTPS、验证证书且拒绝重定向，不使用跳过证书校验的方式。
 
-公网地址：`https://<公网域名或已配置证书的IP>/rime/v1/state`。未带令牌的 GET 应返回 JSON 401，而不是其他业务页面。服务关闭 Gunicorn access log，返回 `Cache-Control: private, no-store`；公共代理不要记录 Authorization 或请求/响应内容，不为该接口启用公共缓存。
+公网地址：`https://<公网域名或已配置证书的IP>/rime/v1/state`。带兼容版本头但未带令牌的 GET 应返回 JSON 401。服务关闭 Gunicorn access log，返回 `Cache-Control: private, no-store`；公共代理不要记录 Authorization 或请求/响应内容，不为该接口启用公共缓存。
 
 
 ## 客户端连接
@@ -68,19 +68,17 @@ docker compose exec app python -m server devices list hx
 
 ## 设备、令牌与范围维护
 
-### 一次性迁移
+### 1.2.0 版本要求
 
-在 server 目录保留旧 settings.json、旧版本号和原数据卷，停止旧进程后操作。
+运行 `python -m server --version` 查看版本。所有 /rime/ 请求和响应使用 `X-Rime-Sync-Version`，值为完整的三段软件版本。1.x 最低版本为 1.2.0，之后只允许同一大版本。缺失或不兼容的版本在认证前返回 HTTP 400 和 unsupported_version。内部 /healthz 无需版本头。下面的检查不发送令牌。
 
 ```bash
-docker compose stop app backup
-docker compose build app
-docker compose run --rm --no-deps app python -m server devices migrate
+curl -i -H 'X-Rime-Sync-Version: 1.2.0' https://example.com/rime/v1/version
 ```
 
-工具先生成包含设置、范围和 SQLite 的本地备份，随后事务导入旧 devices 清单，保留有效的轮换状态，撤销清单外身份。重复执行不重复导入。用输出的 users 字段替换 settings.json 中的 devices，保留其他字段和权限。执行 `docker compose up -d --force-recreate app backup`，检查健康及旧设备同步，按需为各用户生成注册令牌。失败时停止两个容器，按[人工恢复](#人工恢复)恢复迁移前整套备份和旧版本，禁止直接用旧镜像写新库。
+升级前停止写入并验证完整备份。现有数据库必须已完成设备注册表初始化，仍使用 devices 设置的部署先在 1.1.0 完成设备导入。保留原数据卷及 Caddy 网络，同时重建 app 和 backup。客户端随后按[升级步骤](../README.md#升级到-120)更新。回退时先停服务，核对新提交及轮换记录，禁止直接覆盖有新写入的数据库。
 
-`settings.json` 支持以下策略；旧配置未声明时，动态扩展与自动备份默认关闭：
+settings.json 除 users、数据库、清单路径和大小限制外，还必须提供以下策略。
 
 ```json
 {
@@ -97,7 +95,7 @@ docker compose run --rm --no-deps app python -m server devices migrate
 
 启用动态扩展后，认证客户端可通过 `POST /rime/v1/scope/dictionaries` 为自身用户追加词典名；增量保存在 SQLite，不修改挂载清单，也不需要重建容器。客户端须重新拉取并确认完整范围后才执行原生全量同步。禁用词典或关闭扩展会阻止新扩展，已有数据保留。
 
-v1 的 `configuration` 仅授权 `custom_phrase.txt`。旧清单中的其他文件不会下发，非短语写入返回 403。SQLite 中的旧配置保留。先升级客户端并备份生产数据，再更新清单和镜像，重建 app 和 backup。仍声明普通配置的旧客户端会因范围不匹配而停止同步。
+同步清单仅允许 custom_phrase.txt，额外配置名会导致校验失败。
 
 修改用户、静态清单或策略前先生成完整备份并另存待修改文件；修改后执行：
 
@@ -151,7 +149,7 @@ Gunicorn 使用绝对配置路径 `/app/server/gunicorn.conf.py`，避免工作�
 
 ## 部署验证
 
-- 确认 app/backup 分别健康，公共站点原有路由可用，未认证接口返回 JSON 401 和 `private, no-store`。客户端使用正常 TLS 证书验证，不跳过校验。
+- 确认 app/backup 分别健康，公共站点原有路由可用，带兼容版本头的未认证接口返回 JSON 401 和 `private, no-store`。客户端使用正常 TLS 证书验证，不跳过校验。
 - 通过 HTTPS 验证只返回授权短语及词典，核对短语和本机快照字节。分别确认原生导入及部署。
 - 冲突、过期 CAS、响应丢失重试、离线恢复、删除传播、重复请求及用户隔离使用独立测试用户和合成数据验证；结束后撤销测试身份并验证 401，清理前备份，不改正式用户数据。
 - 生成完整备份，在隔离副本检查恢复后版本、身份与动态词典范围。重建容器后确认数据持久化；不要为验证而删除生产卷。

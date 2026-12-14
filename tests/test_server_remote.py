@@ -39,6 +39,7 @@ class ServerFixture(unittest.TestCase):
                                      {'user': 'hx', 'device': 'b', 'token': 'b' * 40},
                                      {'user': 'other', 'device': 'c', 'token': 'c' * 40}]}
         devices=self.settings.pop('devices')
+        self.settings.update(auto_expand_dictionaries=False,max_dictionaries=128,backups=dict(enabled=True,interval_seconds=86400,retention_days=30,keep_minimum=7))
         self.settings['users']=['hx','other']
         self.settings_path = self.root / 'settings.json'
         self.settings_path.write_text(json.dumps(self.settings))
@@ -53,6 +54,8 @@ class ServerFixture(unittest.TestCase):
         raw = json.dumps(body).encode() if body is not None else b''
         env = {'REQUEST_METHOD': method, 'PATH_INFO': route, 'HTTP_AUTHORIZATION': 'Bearer ' + device * 40,
                'CONTENT_TYPE': 'application/json', 'CONTENT_LENGTH': str(len(raw)), 'wsgi.input': io.BytesIO(raw)}
+        from client.version import __version__
+        env['HTTP_X_RIME_SYNC_VERSION']=__version__
         env.update(headers or {})
         status = []
         response = b''.join(self.app(env, lambda s, h: status.append((int(s.split()[0]), dict(h)))))
@@ -84,22 +87,14 @@ class ServerTests(ServerFixture):
         self.app = create_app(self.settings_path)
         self.assertEqual(self.call()[1]['revision'], 1)
 
-    def test_legacy_config_hidden_and_preserved(self):
-        import sqlite3
-        from contextlib import closing
-        self.scope['configuration']['files'].append('old.yaml')
-        (self.root / 'scope.json').write_text(json.dumps(self.scope))
-        self.upload(config={'custom_phrase.txt': encoded('one')})
-        with closing(sqlite3.connect(self.root / 'state.sqlite3')) as db:
-            payload = json.loads(db.execute('SELECT payload FROM states').fetchone()[0])
-            payload['configuration']['old.yaml'] = encoded('archived')
-            db.execute('UPDATE states SET payload=?', (json.dumps(payload),))
-            db.commit()
-            self.assertNotIn('old.yaml', self.call()[1]['configuration'])
-            self.assertEqual(self.upload(1, {'old.yaml': None})[0], 403)
-            self.assertEqual(self.upload(1, {'custom_phrase.txt': encoded('two')})[0], 200)
-            stored = json.loads(db.execute('SELECT payload FROM states').fetchone()[0])
-            self.assertEqual(stored['configuration']['old.yaml'], encoded('archived'))
+    def test_version_gate(self):
+        from client.version import __version__
+        for route in ("state","devices/register","token/refresh","scope/dictionaries","version"):
+            for version in (None,"1.1.0","1.02.0","2.0.0","1.2","1.2.0,1.2.0"):
+                status, body=self.call("POST",{},route="/rime/v1/"+route,headers={"HTTP_X_RIME_SYNC_VERSION":version})
+                self.assertEqual((status,body["error"]),(400,"unsupported_version"))
+        for version in ("1.2.0","1.99.0",__version__):
+            self.assertEqual(self.call(headers={"HTTP_X_RIME_SYNC_VERSION":version})[0],200)
 
     def test_stale_version_does_not_overwrite(self):
         self.upload(config={'custom_phrase.txt': encoded('first')})
@@ -134,7 +129,7 @@ class ServerTests(ServerFixture):
 class RemoteTests(ServerFixture):
     def setUp(self):
         super().setUp()
-        self.config = {'enabled': True, 'url': 'https://example.test/rime/v1/state', 'token_env': 'RIME_SYNC_TOKEN',
+        self.config = {'enabled': True, 'url': 'https://example.test/rime/v1/state', 'token_refresh_seconds':0,'auto_expand_dictionaries':False,
                        'interval_seconds': 60, 'retry_seconds': 10, 'timeout_seconds': 5}
         for device in ('a', 'b'):
             source = self.root / device / 'rime'
@@ -158,10 +153,9 @@ class RemoteTests(ServerFixture):
             response['scope']['configuration']['files'].append('b.custom.yaml')
             response['configuration']['b.custom.yaml'] = encoded('remote')
             return response
-        self.run_sync(transport=legacy)
+        with self.assertRaises(remote.RemoteError):self.run_sync(transport=legacy)
         self.assertEqual((self.root / 'a/rime/b.custom.yaml').read_text(), 'initial-b')
-        state = json.loads((self.root / 'a/state/baseline.json').read_bytes())
-        self.assertEqual(set(state['configuration']), {'custom_phrase.txt'})
+        self.assertFalse((self.root/'a/state/baseline.json').exists())
 
     def test_unresolved_legacy_upload_blocks_migration(self):
         self.run_sync()
@@ -169,7 +163,7 @@ class RemoteTests(ServerFixture):
         base = json.loads(path.with_name('baseline.json').read_bytes())
         path.write_text(json.dumps(dict(base, configuration={'old.yaml': encoded('unsent')})))
         before = path.read_bytes()
-        with self.assertRaisesRegex(remote.RemoteError, '未确认提交'):
+        with self.assertRaisesRegex(remote.RemoteError, '待确认提交'):
             self.run_sync()
         self.assertEqual(path.read_bytes(), before)
 
@@ -340,7 +334,10 @@ class RemoteTests(ServerFixture):
         journal = self.root / 'a/state/pending.json'
         legacy = json.loads(journal.read_bytes())
         legacy.pop('confirmed_dictionaries')
+        original = journal.read_bytes()
         journal.write_text(json.dumps(legacy))
+        with self.assertRaises(remote.RemoteError): self.run_sync()
+        journal.write_bytes(original)
 
         def race(config, method, payload=None):
             if method == 'PATCH':

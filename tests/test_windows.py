@@ -33,7 +33,7 @@ class PortableWindowsTests(unittest.TestCase):
             target=root/'Rime';target.mkdir()
             remote=root/'remote.json'
             remote.write_text(json.dumps({'enabled':False,'url':'https://example.test/rime/v1/state',
-                'interval_seconds':60,'retry_seconds':30,'timeout_seconds':5}))
+                'interval_seconds':60,'retry_seconds':30,'timeout_seconds':5,'token_refresh_seconds':0,'auto_expand_dictionaries':False}))
             command=[sys.executable,str(runner),'run','--dry-run','--config-dir',str(root/'profile'),
                 '--target',str(target),'--device-config',str(root/'device.local.json'),
                 '--paths-state',str(root/'paths.local.json'),'--state-dir',str(root/'state'),
@@ -59,9 +59,9 @@ class PortableWindowsTests(unittest.TestCase):
                                          'candidates': dict(wsl=[], macos=[], linux=[])}))
             with patch.dict(os.environ, {'APPDATA': tmp}):
                 self.assertEqual(paths.platform_key('Windows', 'test'), 'windows')
-                migrated=paths.load_paths(config)
-                self.assertNotIn('wsl',migrated['candidates'])
-                self.assertEqual(paths.discover(migrated, 'windows'), target)
+                with self.assertRaises(ValueError):
+                    paths.load_paths(config)
+                self.assertEqual(paths.discover(paths.load_paths(Path(__file__).resolve().parents[1]/'paths.json'), 'windows'), target)
 
     def test_portable_scope_and_windows_aliases(self):
         self.assertEqual(sync.relative_name('lua/中文.lua').as_posix(), 'lua/中文.lua')

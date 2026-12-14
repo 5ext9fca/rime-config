@@ -140,7 +140,7 @@ class IdentityTests(unittest.TestCase):
             "url": "https://example.test/rime/v1/state",
             "interval_seconds": 60,
             "retry_seconds": 30,
-            "timeout_seconds": 30,
+            "timeout_seconds": 30, "token_refresh_seconds":0,"auto_expand_dictionaries":False,
         }
         remote_path = self.root / "remote.json"
         remote_path.write_text(json.dumps(cfg))
@@ -157,7 +157,7 @@ class IdentityTests(unittest.TestCase):
         with (
             patch.object(sys, "argv", argv),
             patch.object(remote, "synchronize", return_value="planned") as synchronize,
-            patch("client.providers.third_party.refresh"),
+            patch("client.providers.resources.update"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(cli.main(), 0)
@@ -169,14 +169,15 @@ class IdentityTests(unittest.TestCase):
             self.assertEqual(args[3], self.target / "sync")
             self.assertEqual(args[2], self.target)
 
-    def test_file_token_takes_precedence_over_legacy_environment(self):
+    def test_file_token_header(self):
         self.request.side_effect = original_request
         response = io.BytesIO(b"{}")
         response.status = 200
+        response.headers={"X-Rime-Sync-Version":"1.2.0"}
         config = {
             "url": "https://example.test/rime/v1/state",
             "token": self.token,
-            "token_env": "TEST_RIME_TOKEN",
+
             "timeout_seconds": 10,
         }
         with (

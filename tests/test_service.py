@@ -24,7 +24,7 @@ class ServiceTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.script = self.root / 'project space'
         self.args = argparse.Namespace(interval=7, dry_run=False, third_party_only=False,
-                                       device_id=None, native_sync_command=None)
+                                       device_id=None, native_sync_all_command=None)
         for name in service.PATH_OPTIONS:
             setattr(self.args, name, None)
         self.args.device_config = self.root / 'device.local.json'
@@ -174,16 +174,16 @@ class ServiceTests(unittest.TestCase):
 
     def test_argv_preserves_options_and_never_persists_one_shot_actions(self):
         self.args.paths_state = Path('relative state.json')
-        self.args.native_sync_command = json.dumps([str(self.root / 'a b/wrapper'), '--dictionary', '{dictionary}'])
+        self.args.native_sync_all_command = json.dumps([str(self.root / 'a b/wrapper'), '--all'])
         self.args.resolve_conflicts = 'remote'
         self.args.sync_now = True
         argv = service.command(self.args, self.script, self.root / 'Rime')
         self.assertIn(os.path.abspath('relative state.json'), argv)
-        self.assertIn(self.args.native_sync_command, argv)
+        self.assertIn(self.args.native_sync_all_command, argv)
         self.assertNotIn('--sync-now', argv)
         self.assertNotIn('--resolve-conflicts', argv)
         self.assertNotIn('--token-stdin', argv)
-        self.args.native_sync_command = '["relative-wrapper"]'
+        self.args.native_sync_all_command = '["relative-wrapper"]'
         with self.assertRaisesRegex(ValueError, '绝对路径'):
             service.command(self.args, self.script, self.root)
 

@@ -108,63 +108,6 @@ class Registration(ServerFixture):
         for p in self.root.glob("*.json"):
             self.assertNotIn(root, p.read_text())
 
-    def test_offline_migration_command(self):
-        import json
-        from server.app import create_app
-
-        dbpath = self.root / "legacy.sqlite3"
-        with closing(sqlite3.connect(dbpath)) as db, db:
-            database.initialize(db)
-            db.execute(
-                "INSERT INTO credentials VALUES(?,?,?,?,?,?)",
-                (
-                    "hx",
-                    "a",
-                    credentials.digest("a" * 40),
-                    credentials.digest("d" * 40),
-                    credentials.digest("a" * 40),
-                    0,
-                ),
-            )
-        self.settings.pop("users")
-        self.settings.update(
-            database=dbpath.name, devices=[dict(user="hx", device="a", token="a" * 40)]
-        )
-        self.settings_path.write_text(json.dumps(self.settings))
-        self.assertEqual(json.loads(self.admin("migrate")), {"users": ["hx"]})
-        self.assertTrue(list((self.root / "backups").glob("*.manifest.json")))
-        self.settings.pop("devices")
-        self.settings["users"] = ["hx"]
-        self.settings_path.write_text(json.dumps(self.settings))
-        self.app = create_app(self.settings_path)
-        self.assertEqual(self.call(device="d")[0], 200)
-        self.assertEqual(self.call(device="a")[0], 401)
-
-    def test_migrate(self):
-        with closing(sqlite3.connect(":memory:")) as db:
-            database.initialize(db)
-            seed = credentials.digest("a" * 40)
-            cur = credentials.digest("b" * 40)
-            for n in ["old", "active"]:
-                db.execute(
-                    "INSERT INTO credentials VALUES(?,?,?,?,?,?)",
-                    ("hx", n, seed, cur, seed, 123),
-                )
-            for _ in range(2):
-                devices.migrate(db, [dict(user="hx", device="active", token="a" * 40)])
-            self.assertEqual(
-                db.execute(
-                    "SELECT current,previous,previous_until FROM credentials WHERE device='active'"
-                ).fetchone(),
-                (cur, seed, 123),
-            )
-            self.assertEqual(
-                db.execute(
-                    "SELECT current FROM credentials WHERE device='old'"
-                ).fetchone(),
-                ("",),
-            )
-
 
 class Resources(unittest.TestCase):
     def setUp(self):

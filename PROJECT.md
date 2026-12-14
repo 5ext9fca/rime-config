@@ -18,11 +18,11 @@
 
 以上边界汇总已有记录，不表示当前机器实时健康，也不表示本次文档整理重新运行了这些验证。新版本更改相关路径时，按[开发与验证](#开发与验证)重新取得对应层次的证据，不沿用旧运行状态。
 
-## 安装、入口和目录迁移
+## 安装、入口和版本管理
 
 客户端通过 Hatchling 打包，uv tool 安装 rime-sync。开发使用 uv sync、uv run rime-sync、uv build。wheel 只收录 client（含 Windows PowerShell 脚本）和公开策略，源码发行包显式限定路径。用户配置根目录为 ~/.config/rime-sync，直接同步实际 Rime 目录的 custom_phrase.txt。状态根目录仍为 ~/.local/state/rime-config。包内模板只读，运行时不依赖源码目录。
 
-migrate 默认原地迁移用户配置，加 --from 时从旧工作副本导入工具配置。停止服务后校验安装 ID、实际目录、远端及快照路径，持锁将实际短语、旧副本、旧 manifest、基线和待确认提交备份到状态目录 direct-migration。迁移日志绑定源与目标及内容指纹。将基线和待确认提交 binding 的第三项改为实际目录，复核后标记完成，再移除旧短语和旧 manifest。失败撤回未提交写入，中断时以原参数重试，实际短语始终不改动。回退前停止服务，若已发生新同步须核对新旧基线及待上传数据，禁止直接覆盖新进度。
+软件版本唯一来源为 client/version.py，Hatch、CLI 和服务端共用。1.2.0 首次清理兼容分支，1.x 接受 [1.2.0, 2.0.0)，以后 N.x 接受 [N.0.0, (N+1).0.0)。仅大版本变更时提高最低版本并清理历史入口。清单、工作流、数据修订号独立。公网双向验证 X-Rime-Sync-Version，严格三段十进制。GET /rime/v1/version 无需凭据，写操作先探测，业务请求仍须鉴权。版本不符在认证前返回 400 unsupported_version，附 version 和 minimum。客户端按失败间隔重试，保留同步状态。
 
 运维统一使用 python -m server devices 和 python -m server backup。客户端、备份进程和 HTTP 服务分别启动。
 
@@ -70,7 +70,7 @@ rime-sync target rediscover
 
 目录选择优先级为：`--target` → 当前平台的路径记忆 → `device.local.json` 的 `target` → `paths.json` 候选路径。正常运行和成功初始化也会记住选择，`--dry-run` 始终不写记忆。此后直接运行 `watch` 即可复用。显式 `--target` 会成为后续默认目标；使用临时目录验证时可同时指定临时 `--paths-state`。
 
-`paths.json` 按 `windows`、`macos`、`linux` 配置候选目录列表；旧三平台配置兼容补入 Windows 默认候选。所有候选都必须是展开后的绝对路径，不递归扫描。模板支持 `{home}`、`{xdg_config_home}`、`{xdg_data_home}` 和 `{windows_appdata}`，也支持 `~`；Windows 直接读取 APPDATA。例如：
+`paths.json` 按 `windows`、`macos`、`linux` 配置候选目录列表。所有候选都必须是展开后的绝对路径，不递归扫描。模板支持 `{home}`、`{xdg_config_home}`、`{xdg_data_home}` 和 `{windows_appdata}`，也支持 `~`；Windows 直接读取 APPDATA。例如：
 
 ```json
 {
@@ -105,7 +105,7 @@ init 读取真实 installation_id，验证 HTTPS 地址，通过统一注册令�
 
 ## 短语与词典的范围配置
 
-保留 v1 清单和协议字段，`configuration.enabled` 开启且 `files` 含 `custom_phrase.txt` 时才同步短语。客户端、服务端都过滤历史清单中的其他路径。新版客户端能连接旧服务端，忽略多余文件。新版服务端不下发旧配置，拒绝普通文件变更，不清除 SQLite 中的旧内容。
+同步清单 v1 只允许 custom_phrase.txt，配置开关和文件列表共同控制短语同步。
 
 `dictionaries.enabled/names` 单独授权自动学习词典。第三方文件由各客户端独立维护。缩小或禁用范围均保留已有数据。
 
@@ -122,9 +122,9 @@ init 读取真实 installation_id，验证 HTTPS 地址，通过统一注册令�
 
 每个设备只能更新自己名下的快照。重复提交相同内容不增加版本，不累加词频。发生同设备 ID 的词典分叉时停止并保留双方，不能将两台机器配置为同一个 ID。服务端有本机快照但本地快照缺失时会恢复到本机同步目录，若待上传内容与远端不同则先停止核对。数据库导入仍须原生合并。
 
-GET 返回的本设备快照必须与本地、成功基线、待提交快照或先前确认的中间版本一致。原生导出前，将基线之外已核对的快照按词典名记录到私有 `remote/pending.json` 的 `confirmed_dictionaries`，保存原始字节的 SHA-256 和服务端版本。旧文件缺少此字段时按空集合处理。连续 PATCH 失败或 CAS 冲突时保留这些依据，仅向服务端发送协议字段。新基线落盘后清理已发布词典的记录，范围外或禁止发布的词典继续保留。不得以 tick 大小推断版本先后或自动放行未知分叉。
+GET 返回的本设备快照必须与本地、成功基线、待提交快照或先前确认的中间版本一致。原生导出前，将基线之外已核对的快照按词典名记录到私有 `remote/pending.json` 的 `confirmed_dictionaries`，保存原始字节的 SHA-256 和服务端版本。连续 PATCH 失败或 CAS 冲突时保留这些依据，仅向服务端发送协议字段。新基线落盘后清理已发布词典的记录，范围外或禁止发布的词典继续保留。不得以 tick 大小推断版本先后或自动放行未知分叉。
 
-`remote/baseline.json` 记录服务端成功版本、短语合并基线和词典处理模式（`snapshots-only`、兼容逐词典的 `native-command` 或全量 `native-all`）；它不代表 Rime 配置已重新部署。其中 phrase_sync、snapshot_transfer、dictionary_application 分别记录短语同步、快照传输和词典应用状态。网络中断、版本冲突或上传响应丢失都可重试；本地尚未上传的修改不丢弃。数据库恢复导致服务端版本回退时客户端停止，先核对数据再归档客户端旧基线、使用新状态目录重新同步，不自动重置版本。
+`remote/baseline.json` 记录服务端成功版本、短语合并基线和词典处理模式（`snapshots-only` 或全量 `native-all`）；它不代表 Rime 配置已重新部署。其中 phrase_sync、snapshot_transfer、dictionary_application 分别记录短语同步、快照传输和词典应用状态。网络中断、版本冲突或上传响应丢失都可重试；本地尚未上传的修改不丢弃。数据库恢复导致服务端版本回退时客户端停止，先核对数据再归档客户端旧基线、使用新状态目录重新同步，不自动重置版本。
 
 ## API
 
@@ -142,13 +142,13 @@ GET 返回的本设备快照必须与本地、成功基线、待提交快照或�
 
 仓库模板为 `remote.json.example`，保持禁用和占位地址；首次复制为 Git 忽略的本机 `remote.json`。客户端默认路径和已有服务参数仍指向 `remote.json`。Docker 构建上下文只允许模板，测试镜像将模板复制为 `/app/remote.json`，不打包本机连接设置。不得将本机 remote.json 打包为公开模板。
 
-`remote.json` 配置 HTTPS 地址、同步间隔、失败重试及请求超时，每轮重新读取。私有身份令牌优先于兼容的 `token_env` 环境变量。客户端验证证书、拒绝重定向；身份来自 Bearer 令牌，不从请求体接受用户或设备身份。
+`remote.json` 配置 HTTPS 地址、同步间隔、失败重试及请求超时，每轮重新读取。凭据来自私有设备身份。客户端验证证书、拒绝重定向；身份来自 Bearer 令牌，不从请求体接受用户或设备身份。
 
 默认状态目录为 `~/.local/state/rime-config/<目标路径标识>/`，可由 `--state-dir` 指定。同一目标必须保持同一状态目录，避免绕过文件锁和管理历史。状态与备份包含个人数据，不应提交 Git。
 
 | 相对状态目录的路径 | 内容 |
 | --- | --- |
-|  `direct-migration/`、`remote/backups/` | 迁移记录及短语备份 |
+| `remote/backups/` | 实际短语备份 |
 | `remote/baseline.json` | 成功同步的版本、配置及词典基线 |
 | `remote/pending.json` | 上传结果不确定时的待确认提交，用于响应丢失恢复 |
 | `remote/conflicts.json` | 短语冲突的 base/local/remote 内容 |
@@ -165,7 +165,7 @@ Compose 使用外部 Caddy 网络，容器别名 `rime-sync`、内部端口 8080
 
 ## 第三方资源升级
 
-third-party.json 无版本的旧配置只管理词典。v2 使用明确文件清单，按平台选择前端 YAML。雾凇 Git tree 限 256 MiB，锁定提交并核对 Git blob、词典头、方案和关联依赖。模型按 GitHub LTS Release 资产 ID 流式下载，限 1 GiB，要求 SHA-256。摘要证明内容与上游元数据一致，不能保证 Lua 安全。具体操作见[用户指南](README.md#4-第三方资源升级)。
+third-party.json 仅支持 v2， 使用明确文件清单，按平台选择前端 YAML。雾凇 Git tree 限 256 MiB，锁定提交并核对 Git blob、词典头、方案和关联依赖。模型按 GitHub LTS Release 资产 ID 流式下载，限 1 GiB，要求 SHA-256。摘要证明内容与上游元数据一致，不能保证 Lua 安全。具体操作见[用户指南](README.md#4-第三方资源升级)。
 
 工作流 v7 在第三方阶段检查、暂存并处理接管。review 和 approved 绑定版本、目标、策略及文件前后指纹。cold_word_drop 的 *_words.lua 仅缺失时初始化。上游变更需维护本地清单。观察文件、个人补丁、短语、运行数据始终排除，清单缩小不删除文件。
 
@@ -194,7 +194,7 @@ rime-sync watch --interval 10 \
 
 接收远端快照后，再执行 Rime 的“同步用户资料”，由 Rime 合并到本机数据库并导出最新快照；服务下一轮发布它。日常新学习的数据也需先由 Rime 导出，服务不会扫描活动数据库。既未启用远端同步也未提供 `--dictionary-store` 时仅应用配置；未生成快照时会提示，不会声称词典已导入。
 
-新部署采用下节的原生全量入口。旧 `--native-sync-command '["/absolute/path/to/native-sync-wrapper", "--dictionary", "{dictionary}"]'` 保留兼容，仍须只处理指定词典、等待完成后退出，不能把 `/sync` 填入这个逐词典接口。执行顺序仍为接收快照 → 原生合并/导出 → 发布本机快照；失败不发布，dry-run 不执行原生命令。
+原生维护使用下节的全量入口。
 
 词典快照在覆盖前备份至状态目录下 `dictionaries/backups/`，写入采用原子替换。交换不作整批回滚，失败可重试，已完成文件保持有效；不会删除快照或清空词条。服务锁仅协调本程序，不能锁住 Rime 或云盘；应等待原生同步完成后交换。修改中的快照会报错，请重试。所有快照和备份均含个人数据，使用私有存储。
 
@@ -202,13 +202,13 @@ rime-sync watch --interval 10 \
 
 ## 原生全量同步
 
-Windows 与 Unix 使用平台原生全量同步语义。新部署可用 `--native-sync-builtin`；显式 Windows 入口为 `--weasel-deployer /绝对路径/WeaselDeployer.exe`，Unix 自定义入口为 `--native-sync-all-command`；各全量入口与兼容的逐词典命令互斥，服务安装器会保留入口及 `--native-sync-config` 参数。全量调用仅在独立维护调度到期后执行一次，不为每个词典或每轮云轮询重复执行 `/sync`。
+Windows 与 Unix 使用平台原生全量同步语义。新部署可用 `--native-sync-builtin`；显式 Windows 入口为 `--weasel-deployer /绝对路径/WeaselDeployer.exe`，Unix 自定义入口为 `--native-sync-all-command`；全量入口互斥，服务安装器会保留入口及 `--native-sync-config` 参数。全量调用仅在独立维护调度到期后执行一次，不为每个词典或每轮云轮询重复执行 `/sync`。
 
 ### 独立维护调度
 
 原生维护不得绑定每轮云同步。由根目录 `native-sync.json` 控制，默认最小维护间隔 900 秒、失败重试间隔 900 秒、空闲阈值 30 秒、兜底导出间隔 3600 秒，每轮重新读取。
 
-- `native-all/schedule.json` 在原生调用前持久化尝试时间和输出隔离标记，成功后保存完成时间及变化指纹。进程重启、云同步失败重试和 `sync` 都不清除限频。旧状态从 `latest.json` 的完成时间迁移，不因升级立即追加维护。
+- `native-all/schedule.json` 在原生调用前持久化尝试时间和输出隔离标记，成功后保存完成时间及变化指纹。进程重启、云同步失败重试和 `sync` 都不清除限频。缺少调度状态且存在历史执行结果时停止。
 - 指纹包含活跃数据库文件的路径、大小、修改时间以及各设备快照的内容哈希；不读取或复制活动数据库。没变化则跳过。输入法可能尚有内存中的学习数据，因此一小时到期后仍安排导出，但不会绕过最小间隔或空闲门槛。
 - Windows 使用 `GetLastInputInfo` 检查当前会话键鼠空闲时间。30 秒是输入活动门槛，不是对应用未提交预编辑内容的检测。Unix 内置入口使用平台 IdleProvider，自定义包装器按传入阈值判断会话空闲；不假定跨桌面通用 API。
 - 接收的新快照保存在原生同步目录，变化指纹一直保留待处理信号，直到成功原生处理后更新。等待期间短语同步及既有安全快照传输继续。原生调用失败当轮停止提交；随后限频等待的云轮次可处理短语，但不发布失败/中断留下的词典输出。
@@ -261,13 +261,13 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 
 - `POST /rime/v1/token/refresh` 接收客户端生成的随机令牌；SQLite `credentials` 保存注册初始令牌哈希、当前/前一令牌哈希和 24 小时宽限截止时间。本地 revoke 撤销当前和前一令牌。旧令牌过期后不能读写数据，只能携带相同新令牌重试已完成的轮换；旧令牌不能再派生另一令牌。宽限期间拒绝再次轮换，避免丢失响应的客户端被连续轮换锁死。
 - 客户端 `token/rotation.json` 在请求前保存候选令牌，以文件锁串行化，服务确认后原子更新私有身份，再清除候选并记录完成时间。响应丢失、身份写入中断均可恢复；候选文件同样按私有凭据保护，不入 Git 或日志。首次启用会轮换一次，随后默认每 30 天。
-- `POST /rime/v1/scope/dictionaries` 仅允许认证设备为自身用户追加个人词典名称，验证路径、大小写碰撞及数量上限。服务端 `auto_expand_dictionaries` 默认兼容旧配置为 false，示例开启，部署值以私有设置为准；`max_dictionaries` 默认 128。增量存入 `dictionary_scopes`，GET 返回静态范围与本用户增量的并集；禁用词典时拒绝扩展。客户端扩展成功后重新 GET 校验，再执行原生处理和上传。不会扩展配置文件清单或第三方资源权限。
+- `POST /rime/v1/scope/dictionaries` 仅允许认证设备为自身用户追加个人词典名称，验证路径、大小写碰撞及数量上限。服务端 `auto_expand_dictionaries` 为必填项，示例开启，部署值以私有设置为准；`max_dictionaries` 默认 128。增量存入 `dictionary_scopes`，GET 返回静态范围与本用户增量的并集；禁用词典时拒绝扩展。客户端扩展成功后重新 GET 校验，再执行原生处理和上传。不会扩展配置文件清单或第三方资源权限。
 
 ## 备份与日志保留
 
 受管理专用日志按日及大小分段，默认 30 天过期、10 MiB 换文件，只清理自身命名范围。服务端应用日志位于 `/data/logs/`，Docker 外层日志限制 3×10 MiB。旧版外层文件、系统 journal 和其他应用日志不由此清理；状态、冲突、待确认提交及快照不能按日志策略删除。服务包装器自身 stdout/stderr 的处理见下文，不能与专用日志轮转混同。
 
-客户端 `backup_retention.py` 只处理明确列出的状态子目录，以写入方成功发布的 `.completed/<备份名>.json` 为主要完成凭据，兼容旧配置/第三方 applied 日志及原生 success 结果。短语、远端、快照交换、第三方、旧主题、原生运行与清单备份分组保留，默认 30 天、每组至少 7 份、每天一次。清理取得对应写入锁后重新观察；busy、路径异常、符号链接/重解析路径及无法确认完成的备份均不删除。远端 pending/error 状态保护相关备份，原生 unsafe/failed/running 状态保护原生组；最新原生运行单独保护。根状态、基线、冲突、凭据及实际/交换目录不在删除范围。状态目录只保存清理报告与下次执行时间；预览不写入。旧策略文件缺少 backups 字段时默认禁用，项目配置显式启用。
+客户端 `backup_retention.py` 只处理明确列出的状态子目录，以写入方成功发布的 `.completed/<备份名>.json` 为主要完成凭据，第三方使用 applied 日志，原生使用 success 结果。短语、远端、快照交换、第三方、原生运行与清单备份分组保留，默认 30 天、每组至少 7 份、每天一次。清理取得对应写入锁后重新观察；busy、路径异常、符号链接/重解析路径及无法确认完成的备份均不删除。远端 pending/error 状态保护相关备份，原生 unsafe/failed/running 状态保护原生组；最新原生运行单独保护。根状态、基线、冲突、凭据及实际/交换目录不在删除范围。状态目录只保存清理报告与下次执行时间；预览不写入。旧策略文件缺少 backups 字段时默认禁用，项目配置显式启用。
 
 服务端 `backup_worker.py` 由独立 Compose `backup` 容器运行（无网络、只读根目录、去除 capabilities）。每 60 秒检查调度；HTTP 状态接口及健康检查不再执行备份。应用与备份容器共享数据卷，注册配置及范围清单只读挂载；修改 bind mount 设置需同时重建两容器。数据库文件锁防止并发备份，SQLite 维护表保存成功时间和 10 分钟中断租约；原生备份过程最长 300 秒。首次切换到完整备份格式会立即生成一套，不被旧数据库单文件备份的间隔阻挡。
 
@@ -281,7 +281,7 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 
 - Windows：`client/platforms/windows/windows_service.py` 将 JSON 载荷编码后交给 `windows_service.ps1`，通过 ScheduledTasks 注册 `rime-config-<当前用户 SID>`。Interactive 登录类型、Limited 权限、该用户登录触发，无需密码或令牌进入任务定义。采用 IgnoreNew、无执行时限、电池供电继续运行、失败每分钟重试（最多 999 次），并增加每分钟重复触发器，补偿实机中 RestartOnFailure 未触发的情况；运行中忽略新触发。原生 `pythonw.exe` 直接运行 `windows_runner.py`，在同一任务进程运行客户端并捕获 UTF-8 日志，停止任务即停止客户端。安装先离线预检查，更新前导出旧 XML；失败恢复旧定义与原运行状态，新安装失败删除新任务；无管理标记的任务拒绝覆盖及卸载。查询和卸载不依赖项目同步配置。预览不访问任务计划程序。
 - Windows 日志为 `%LOCALAPPDATA%\rime-config\logs\service.log`；启动时若超过 10 MiB 保留一个 `.1` 文件，运行中不轮转。计划任务是登录会话内的自动运行机制，不是 SCM 系统服务，用户未登录时不运行。安装成功不等于同步已成功。
-- Windows 原生路径通过 `%APPDATA%\Rime` 发现；旧三平台 `paths.json` 兼容补入此默认候选。旧 WSL 路径记忆不再使用。所有客户端 JSON 读取显式使用 UTF-8，清单继续使用 `/` 分隔；拒绝 Windows 设备名、备用数据流、尾随空格/点和目录联接等重解析路径。
+- Windows 使用 %APPDATA%/Rime。配置、路径记忆和清单按当前格式严格校验。
 - 跨进程锁集中在 `file_lock.py`：Unix 使用 `flock`，Windows 使用 `msvcrt.locking` 非阻塞锁定第 0 字节，文件句柄关闭即释放。四条写入流程均使用此锁。不允许多个不共享锁机制的进程同时管理同一实际目录或状态目录。
 - 原子替换的临时文件在写入数据前设置 Windows 受保护 DACL（所有者、SYSTEM、管理员），失败停止写入；Unix 保持 mkstemp 的 0600。Windows `chmod(0600)` 本身不提供等价 ACL 安全性。备份目录等应存放在用户私有目录，未对已有文件做全目录 ACL 迁移。
 - systemd：服务名 `rime-config.service`，写入 `$XDG_CONFIG_HOME/systemd/user/`（默认 `~/.config/systemd/user/`）。执行 daemon-reload、enable 和 restart。采用 `Restart=on-failure`、10 秒重试及 `UMask=0077`，禁用启动次数限制以支持长时间离线恢复。
@@ -291,7 +291,7 @@ FullNativeSync 对内置入口及 Weasel 将远端独有名称纳入本轮完成
 - 安装先检测用户服务管理器，再用相同启动参数执行客户端 `run --dry-run` 做离线预检查。预览注册本身不访问管理器、不执行预检查子进程、不写文件。
 - 服务定义带安装器标记；Unix 服务文件以 0600 原子写入并拒绝符号链接，Windows 通过任务计划程序注册。无标记的同名定义拒绝覆盖。重复安装替换本用户的同名服务。卸载、状态查询无需加载设备身份或发现目标目录，因此失效配置不会阻碍卸载。
 - 注册失败会尝试恢复原服务文件及启用、运行状态；管理器持续不可用时仍尝试恢复文件，并明确报告未完成的恢复。安装成功仅代表管理器接受启动，不证明远端同步或原生词典导入成功。
-- 服务不复制当前 shell 的令牌或代理环境变量。优先使用私有 `device.local.json`；如依赖代理或旧 `token_env`，需在用户服务管理器中另行配置环境。服务固定目标后，修改路径记忆不会改变已安装服务，需重新安装。
+- 服务不复制当前 shell 的令牌或代理环境变量。使用私有 `device.local.json`；如依赖代理，需在用户服务管理器中另行配置环境。服务固定目标后，修改路径记忆不会改变已安装服务，需重新安装。
 
 系统接口参考：[Microsoft ScheduledTasks](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/)、[systemd.service](https://freedesktop.org/software/systemd/man/latest/systemd.service.html)、[systemd 参数语法](https://www.freedesktop.org/software/systemd/man/256/systemd.syntax.html)、[Apple LaunchAgent 指南](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)。
 
@@ -355,7 +355,7 @@ Windows 文件同步使用支持 `fsync` 的可写句柄；测试显式关闭 SQ
 
 个人配置由独立的 chezmoi 仓库分发。通用模板与前端专用补丁按平台组合，初始化标记和目标选择规则见 [用户指南](README.md#首次准备个人配置)。不能将整个 Rime 目录纳入托管。使用 `fcitx5.custom.yaml`，不要恢复历史删除项 `fcitx5.yaml`。Linux 主题和前端偏好保持原状。
 
-部署在实际目录读取 `automation.json` 的 `deployment.watch_files`，只接受显式 YAML、Lua 相对路径。旧策略缺省为空，历史 linux_theme 开关不起作用。观察列表不授予写入或上传权限。部署还观察已启用的短语和第三方词典。后台服务不调用 chezmoi。
+部署观察 deployment.watch_files 中明确列出的实际 YAML、Lua，以及已启用的短语和资源。观察列表不授予写入或上传权限。后台服务不调用 chezmoi。
 
 输入行为验收可用 `RIME_TEST_PREFERENCES` 指向外部 hx_preferences.lua。图标及运行库插件需单独准备。
 

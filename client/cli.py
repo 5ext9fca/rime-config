@@ -1,6 +1,7 @@
 """Rime 个人数据同步与资源维护。"""
 
 import argparse
+from client.version import __version__
 import math
 import os
 import sys
@@ -19,7 +20,7 @@ def build_parser():
         description=__doc__,
         epilog="常用示例：rime-sync init · rime-sync plan --json · rime-sync service install --native-sync-builtin",
     )
-    root.add_argument("--version", action="version", version="%(prog)s 1.1.0")
+    root.add_argument("--version", action="version", version="%(prog)s " + __version__)
     commands = root.add_subparsers(dest="command", title="命令", required=True)
 
     def leaf(
@@ -77,7 +78,6 @@ def build_parser():
                 action="store_true",
                 help="使用平台内置全量同步",
             )
-            native.add_argument("--native-sync-command", help="逐词典命令 JSON 数组")
             native.add_argument("--native-sync-all-command", help="全量命令 JSON 数组")
             native.add_argument("--weasel-deployer", type=Path, help="小狼毫部署程序")
         return p
@@ -99,17 +99,6 @@ def build_parser():
     p.add_argument("--server-url", help="HTTPS 服务地址")
     p.add_argument("--token-stdin", action="store_true", help="从标准输入读取注册令牌")
     p.add_argument("--device-id")
-    p = leaf(
-        commands,
-        "migrate",
-        "切换为直接同步 Rime 目录，执行前请停止旧服务",
-        policies=("remote_config",),
-        preview=True,
-    )
-    p.add_argument(
-        "--from", dest="legacy", type=Path, help="从旧工作副本导入，默认迁移当前用户配置"
-    )
-    p.add_argument("--rime-sync-dir", type=Path)
     for name, desc in [
         ("run", "执行一轮工作流"),
         ("watch", "持续运行"),
@@ -184,7 +173,6 @@ def parse_args(argv=None):
     a = parser.parse_args(argv)
     for key in (
         "action",
-        "native_sync_command",
         "native_sync_all_command",
         "weasel_deployer",
         "dictionary_store",
@@ -214,7 +202,6 @@ def parse_args(argv=None):
             a.rime_sync_dir,
             a.native_sync_builtin,
             a.weasel_deployer,
-            a.native_sync_command,
             a.native_sync_all_command,
         )
     ):
@@ -229,11 +216,7 @@ def parse_args(argv=None):
     a.adopt_third_party = a.command == "resources" and a.action == "adopt"
     if hasattr(a, "config_dir"):
         a.config_dir = Path(os.path.abspath(a.config_dir.expanduser()))
-        a.device_config = (
-            a.device_config
-            if a.command == "migrate"
-            else a.device_config or a.config_dir / "device.local.json"
-        )
+        a.device_config = a.device_config or a.config_dir / "device.local.json"
     return a
 
 

@@ -11,7 +11,7 @@ from client.storage.config_paths import safe_path
 
 
 def refresh(config, identity_path, state, transport, now=None):
-    interval=config.get('token_refresh_seconds',0)
+    interval=config['token_refresh_seconds']
     if not interval:return
     now=time.time() if now is None else now
     state=Path(state);safe_path(state);state.mkdir(parents=True,exist_ok=True,mode=0o700)

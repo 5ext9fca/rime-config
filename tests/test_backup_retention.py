@@ -37,8 +37,8 @@ class ClientRetentionTests(unittest.TestCase):
         return path
 
     def test_completed_groups_keep_minimum_and_readonly_preview(self):
-        paths=[self.old(self.root/'backups'/f'20260101-010101-{n:08x}','journal',n) for n in range(5)]
-        failed=self.old(self.root/'backups'/'20260101-010101-ffffffff','journal')
+        paths=[self.old(self.root/'third-party/backups'/f'20260101-010101-{n:08x}','journal',n) for n in range(5)]
+        failed=self.old(self.root/'third-party/backups'/'20260101-010101-ffffffff','journal')
         (failed/'journal.json').write_text(json.dumps({'status':'prepared'}))
         unrelated=self.root/'baseline.json';unrelated.write_text('keep')
         before={str(p.relative_to(self.root)):p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
@@ -88,7 +88,8 @@ class ClientRetentionTests(unittest.TestCase):
         from client.config.automation import load
         config={'version':1,'linux_theme':True,'deployment':{'enabled':False,'idle_seconds':30,'retry_seconds':900,'commands':{}},
                 'logs':{'enabled':True,'retention_days':30,'max_file_bytes':1000}}
-        p=self.root/'auto.json';p.write_text(json.dumps(config));self.assertFalse(load(p)['backups']['enabled'])
+        p=self.root/'auto.json';p.write_text(json.dumps(config))
+        with self.assertRaises(ValueError):load(p)
         config['backups']=self.policy
         plan=plans.workflow('linux',remote=True,configuration=True,dictionaries=False,store=False,third_party=False,automation=config)
         self.assertEqual(plan['version'],7)
@@ -103,10 +104,10 @@ class ServerBackupTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
         self.database=self.root/'live.sqlite3'
         self.policy={'enabled':True,'interval_seconds':86400,'retention_days':30,'keep_minimum':2}
-        self.scope={'version':1,'configuration':{'enabled':True,'files':['a.yaml']},'dictionaries':{'enabled':True,'names':['rime_ice']}}
+        self.scope={'version':1,'configuration':{'enabled':True,'files':['custom_phrase.txt']},'dictionaries':{'enabled':True,'names':['rime_ice']}}
         (self.root/'scope.json').write_text(json.dumps(self.scope))
         self.settings={'database':str(self.database),'scope':'scope.json','max_request_bytes':10000,'max_state_bytes':100000,
-                       'users':['test'], 'backups':self.policy,'auto_expand_dictionaries':True}
+                       'users':['test'],'max_dictionaries':128, 'backups':self.policy,'auto_expand_dictionaries':True}
         self.path=self.root/'settings.json';self.path.write_text(json.dumps(self.settings));create_app(self.path)
         with closing(sqlite3.connect(self.database)) as db, db:
             credentials.register(db,'test',dict(device='a',token='x'*40))
@@ -125,7 +126,7 @@ class ServerBackupTests(unittest.TestCase):
         saved=json.loads((manifest.parent/(prefix+'.settings.json')).read_text());saved['database']='db.sqlite3';saved['scope']='scope.json'
         (directory/'settings.json').write_text(json.dumps(saved));shutil.copy2(manifest.parent/(prefix+'.scope.json'),directory/'scope.json')
         app=create_app(directory/'settings.json');status=[]
-        data=b''.join(app({'PATH_INFO':'/rime/v1/state','REQUEST_METHOD':'GET','HTTP_AUTHORIZATION':'Bearer '+'y'*40},lambda s,h:status.append(s)))
+        data=b''.join(app({'PATH_INFO':'/rime/v1/state','REQUEST_METHOD':'GET','HTTP_X_RIME_SYNC_VERSION':'1.2.0','HTTP_AUTHORIZATION':'Bearer '+'y'*40},lambda s,h:status.append(s)))
         self.assertEqual(status,['200 OK']);value=json.loads(data);self.assertEqual(value['revision'],5);self.assertIn('extra',value['scope']['dictionaries']['names'])
         with closing(sqlite3.connect(self.database)) as db, db:self.assertEqual(db.execute('SELECT revision FROM states').fetchone()[0],5)
         self.assertEqual(set(json.loads(manifest.read_text())['files']),{prefix+'.sqlite3',prefix+'.settings.json',prefix+'.scope.json'})

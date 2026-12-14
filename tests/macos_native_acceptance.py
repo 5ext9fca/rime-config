@@ -68,9 +68,16 @@ def main():
     hook = json.dumps([sys.executable, str(Path(__file__).resolve()), '--worker',
                        '--manager', str(args.manager.resolve()), '--user-dir', str(user),
                        '--dictionary', '{dictionary}'])
+    class IsolatedWorker:
+        publish_allowed=True
+        def check(self,names):
+            assert names
+        def run(self,names):
+            for name in names:
+                subprocess.run([v.replace("{dictionary}",name) for v in json.loads(hook)],check=True,timeout=300)
     def run(names):
         return exchange(user / 'sync', store, 'acceptance-local', root / 'state',
-                        command=hook, names=names)
+                        native=IsolatedWorker(), names=names)
     assert run(['luna_pinyin']) == (1, 1)
     assert not (user / 'rime_ice.userdb').exists(), 'Hook ignored dictionary scope'
     assert run(['rime_ice']) == (1, 1)

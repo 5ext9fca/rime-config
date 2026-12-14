@@ -4,5 +4,4 @@ requires-python = ">=3.9"
 
 [[package]]
 name = "rime-sync"
-version = "1.1.0"
 source = { editable = "." }

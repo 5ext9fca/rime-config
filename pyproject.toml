@@ -1,6 +1,6 @@
 [project]
 name = "rime-sync"
-version = "1.1.0"
+dynamic = ["version"]
 description = "Rime personal dictionary sync and resource maintenance"
 requires-python = ">=3.9"
 
@@ -10,6 +10,9 @@ rime-sync = "client.cli:main"
 [build-system]
 requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "client/version.py"
 
 [tool.hatch.build.targets.sdist]
 only-include = ["client", "pyproject.toml", "automation.json", "paths.json", "sync-manifest.json", "third-party.json", "native-sync.json", "remote.json.example"]

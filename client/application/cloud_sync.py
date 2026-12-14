@@ -51,8 +51,8 @@ def confirm_snapshot(name, data, current, base, pending, revision):
     return {'sha256': digest, 'revision': revision}
 
 
-def synchronize(config, scope, target, sync_dir, device, state, command=None,
-                dry_run=False, transport=request, now=None, force=False, resolve=None, native=None):
+def synchronize(config, scope, target, sync_dir, device, state,
+                dry_run=False, transport=request, now=None, force=False, resolve=None, native=None, rotate=None):
     if not config['enabled']:
         return 'disabled'
     component(device)
@@ -93,7 +93,7 @@ def synchronize(config, scope, target, sync_dir, device, state, command=None,
         print(f'远端同步计划: {len(files)} 个配置文件，{len(names)} 个词典；不联网或执行原生命令。', flush=True)
         return 'planned'
     now = time.time() if now is None else now
-    key = hashlib.sha256(json.dumps([config, scope, device, str(target), str(sync_dir)], sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([{k:v for k,v in config.items() if k!='token'}, scope, device, str(target), str(sync_dir)], sort_keys=True).encode()).hexdigest()
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     with safe_path(state, 'lock').open('a') as lock:
         lock_exclusive(lock)
@@ -106,7 +106,11 @@ def synchronize(config, scope, target, sync_dir, device, state, command=None,
         pending_path = safe_path(state, 'pending.json')
         pending = json.loads(pending_path.read_text(encoding='utf-8')) if pending_path.exists() else {}
         if set(pending.get('configuration', {})) - {PHRASE}:
-            raise RemoteError('旧个人配置仍有未确认提交，请先核对并归档，已保留同步状态')
+            raise RemoteError('待确认提交超出授权范围，已停止同步')
+        if pending and set(pending) != {'configuration','dictionaries','confirmed_dictionaries','binding','user','base_revision'}:
+            raise RemoteError("未知的待确认提交格式，请核对备份")
+        if set(baseline.get('configuration',{})) - {PHRASE}:
+            raise RemoteError("本地基线超出授权范围")
         binding = [config['url'], device, str(target), str(sync_dir)]
         if pending and pending.get('binding') != binding:
             raise RemoteError('未完成提交属于其他服务或设备，请使用独立状态目录')
@@ -115,6 +119,8 @@ def synchronize(config, scope, target, sync_dir, device, state, command=None,
         try:
             if files:
                 read_phrase()
+            if rotate:
+                rotate()
             remote = transport(config, 'GET')
             if remote['device'] != device:
                 raise RemoteError('服务端令牌绑定的 device 与 --device-id 不一致')
@@ -133,6 +139,8 @@ def synchronize(config, scope, target, sync_dir, device, state, command=None,
                     raise RemoteError('Identity changed during scope expansion')
                 check_revision(remote, baseline, pending)
                 allowed=remote['scope']
+            if set(allowed["configuration"]["files"]) - {PHRASE} or set(remote["configuration"]) - {PHRASE}:
+                raise RemoteError("服务端配置超出授权范围")
             if files and (not allowed['configuration']['enabled'] or not set(files) <= set(allowed['configuration']['files'])):
                 raise RemoteError('服务端未授权自定义短语')
             if names and (not allowed['dictionaries']['enabled'] or not set(names) <= set(allowed['dictionaries']['names'])):
@@ -204,7 +212,7 @@ def synchronize(config, scope, target, sync_dir, device, state, command=None,
                 if confirmed and journal != pending:
                     atomic_write(pending_path, json.dumps(journal, indent=2).encode())
                 if names:
-                    exchange(sync_dir, store, device, state / 'dictionary-apply', command=command, names=names, native=native)
+                    exchange(sync_dir, store, device, state / 'dictionary-apply', names=names, native=native)
                 outgoing = snapshots(sync_dir, [device], names) if names and (not native or native.publish_allowed) else {}
                 dictionary_updates = {Path(path).name.removesuffix('.userdb.txt'): encode(data) for path, data in outgoing.items()}
                 dictionary_updates = {name: value for name, value in dictionary_updates.items() if remote_own.get(name) != value}
@@ -242,7 +250,7 @@ def synchronize(config, scope, target, sync_dir, device, state, command=None,
                 new_base.update(merged)
                 new_own = dict(own_base)
                 new_own.update({Path(path).name.removesuffix('.userdb.txt'): encode(data) for path, data in outgoing.items()})
-                mode = 'native-all' if native and names else 'native-command' if command and names else 'snapshots-only'
+                mode = 'native-all' if native and names else 'snapshots-only'
                 application = native.application if native and names else {'mode': mode, 'names': names}
                 atomic_write(baseline_path, json.dumps({'binding': binding, 'user': remote['user'], 'revision': acknowledged['revision'], 'phrase_sync': ('updated' if changes else 'uploaded' if updates else 'unchanged' if files else 'disabled'),
                     'snapshot_transfer': 'success' if names else 'disabled', 'configuration': new_base, 'dictionaries': new_own, 'dictionary_application': application}, indent=2).encode())

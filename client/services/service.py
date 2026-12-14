@@ -53,10 +53,10 @@ def command(args, directory, target, *, preview=False, runner=False):
             value = Path(absolute(args.device_config)).parent / "paths.local.json"
         if value is not None:
             result += ["--" + name.replace("_", "-"), absolute(value)]
-    for name in ("device_id", "native_sync_command", "native_sync_all_command"):
+    for name in ("device_id", "native_sync_all_command"):
         value = getattr(args, name, None)
         if value is not None:
-            if name in ("native_sync_command", "native_sync_all_command"):
+            if name == "native_sync_all_command":
                 native = json.loads(value)
                 if (
                     not isinstance(native, list)

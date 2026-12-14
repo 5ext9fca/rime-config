@@ -12,12 +12,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m server", description=__doc__, allow_abbrev=False
     )
+    from client.version import __version__
+
+    parser.add_argument(
+        "--version", action="version", version="%(prog)s " + __version__
+    )
     groups = parser.add_subparsers(required=True)
     for group, desc, actions, execute in [
         (
             "devices",
             "设备管理",
-            ("migrate", "rotate", "list", "revoke", "release"),
+            ("rotate", "list", "revoke", "release"),
             devices.execute,
         ),
         ("backup", "本机备份", ("run", "watch", "health"), backup_worker.execute),
@@ -34,8 +39,7 @@ def main(argv=None):
                 default=os.getenv("RIME_SETTINGS", "/config/settings.json"),
             )
             if group == "devices":
-                if name != "migrate":
-                    p.add_argument("user")
+                p.add_argument("user")
                 if name in ("revoke", "release"):
                     p.add_argument("device")
             elif name == "run":

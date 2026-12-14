@@ -14,13 +14,10 @@ DEFAULT={'enabled':False,'retention_days':30,'keep_minimum':7,'interval_seconds'
 NAME=re.compile(r'(?:\d{8}-\d{6}-[0-9a-f]{8}|[0-9a-f]{32}|\d{16,22})(?:\.json)?$')
 # Only these groups are owned by this client. No recursive discovery of backups.
 GROUPS=(
-    ('configuration','backups',('lock',),'journal'),
     ('remote','remote/backups',('remote/lock',),'marker'),
     ('remote-dictionaries','remote/dictionary-apply/backups',('remote/lock','remote/dictionary-apply/lock'),'marker'),
     ('dictionaries','dictionaries/backups',('dictionaries/lock',),'marker'),
     ('third-party','third-party/backups',('third-party/lock',),'journal'),
-    ('theme','theme/backups',('theme/lock',),'marker'),
-    ('frontend-preferences','frontend-preferences/backups',('frontend-preferences/lock',),'marker'),
     ('native','native-all/runs',('native-all/native.lock',),'native'),
     ('scope','native-all/scope-backups',('native-all/scope.lock',),'marker'),
 )

@@ -5,17 +5,16 @@ from pathlib import Path
 
 def load(path):
     config=json.loads(Path(path).read_text())
-    if not {'version','deployment','logs'} <= set(config) or set(config)-{'version','linux_theme','deployment','logs','backups'} or type(config['version']) is not int or config['version']!=1:
+    if not isinstance(config,dict) or set(config)!={'version','deployment','logs','backups'} or type(config['version']) is not int or config['version']!=1:
         raise ValueError('Invalid automation configuration')
     from client.maintenance.backup_retention import DEFAULT
-    config.setdefault('backups',dict(DEFAULT))
     backups=config['backups']
     if (not isinstance(backups,dict) or set(backups)!=set(DEFAULT) or type(backups['enabled']) is not bool
             or any(type(backups[k]) is not int or backups[k]<1 for k in ('retention_days','keep_minimum','interval_seconds'))):
         raise ValueError('Invalid backup retention policy')
     deploy=config['deployment'];logs=config['logs']
     from client.storage.config_paths import relative_name
-    files = deploy.setdefault('watch_files', [])
+    files = deploy.get('watch_files')
     if not isinstance(files, list) or not all(isinstance(n, str) for n in files):
         raise ValueError('Invalid deployment watch list')
     for name in files:
