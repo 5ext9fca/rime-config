@@ -5,7 +5,7 @@ import secrets
 import sqlite3
 from contextlib import closing
 from server import credentials
-from client.core.dictionary_format import component
+from server.shared import component
 
 
 def execute(a, parser):

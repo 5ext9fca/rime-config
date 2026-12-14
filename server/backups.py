@@ -45,8 +45,8 @@ def backup_entry(manifest):
 
 
 def backups(database, policy, *, settings_path, now=None, force=False):
-    from client.storage.file_lock import lock_exclusive
-    from client.storage.config_paths import safe_path
+    from server.shared import lock_exclusive
+    from server.shared import safe_path
     validate_backup_policy(policy)
     if not policy['enabled']:return {'status':'disabled'}
     path=safe_path(Path(database).parent,'backup.lock')
@@ -60,7 +60,7 @@ def _backups_locked(database, policy, *, settings_path, now=None, force=False):
     """Publish a verified complete backup set, then prune only complete sets."""
     validate_backup_policy(policy)
     if not policy['enabled']:return {'status':'disabled'}
-    from client.storage.filesystem import atomic_write
+    from server.shared import atomic_write
     now=time.time() if now is None else now
     root=Path(database).parent/'backups'
     if root.is_symlink():raise ValueError('Backup directory is a symlink')
@@ -81,7 +81,7 @@ def _backups_locked(database, policy, *, settings_path, now=None, force=False):
         settings_data=settings_path.read_bytes()
         settings=json.loads(settings_data)
         scope_path=(settings_path.parent/settings['scope']).resolve()
-        from client.core.scope import load_scope
+        from server.shared import load_scope
         load_scope(scope_path)
         scope_data=scope_path.read_bytes()
         # Restrict permissions before SQLite writes any private content.

@@ -12,7 +12,7 @@ import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from server.backups import backups, validate_backup_policy
-from client.storage.filesystem import atomic_write
+from server.shared import atomic_write
 
 
 def settings(path):

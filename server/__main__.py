@@ -12,7 +12,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m server", description=__doc__, allow_abbrev=False
     )
-    from client.version import __version__
+    from server.shared import __version__
 
     parser.add_argument(
         "--version", action="version", version="%(prog)s " + __version__

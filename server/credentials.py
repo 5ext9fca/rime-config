@@ -30,8 +30,8 @@ def authenticate(db, users, token, refresh=False, now=None):
 
 
 def register(db, user, payload):
-    from client.config.identity import valid_token
-    from client.core.dictionary_format import component
+    from server.shared import valid_token
+    from server.shared import component
 
     if set(payload) != {"device", "token"}:
         raise ValueError()
@@ -63,7 +63,7 @@ def register(db, user, payload):
 
 
 def rotate(db, device, auth_kind, token, now=None):
-    from client.config.identity import valid_token
+    from server.shared import valid_token
 
     valid_token(token)
     now = time.time() if now is None else now

@@ -1,6 +1,6 @@
 """Per-user dictionary scope extension."""
 def extend_scope(db, user, names, base, limit):
-    from client.core.dictionary_format import component
+    from server.shared import component
     if not isinstance(names,list) or not names or len(names)>limit:
         raise ValueError('Invalid dictionary list')
     for name in names:
@@ -17,6 +17,6 @@ def extend_scope(db, user, names, base, limit):
 
 
 def check(names,limit):
-    from server.app import APIError
+    from server.errors import APIError
     if len(names)>limit or len({n.casefold() for n in names})!=len(names):
         raise APIError(503,'Invalid effective scope')
