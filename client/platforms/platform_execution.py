@@ -34,11 +34,8 @@ class UnixExecutor:
                    RIME_SYNC_DICTIONARIES=json.dumps(sorted(names)), RIME_SYNC_IDLE_SECONDS=str(idle_seconds))
         subprocess.run(argv, check=True, timeout=240, env=env)
         evidence = json.loads(checked(receipt).read_text(encoding='utf-8'))
-        if evidence.get('status') == 'deferred':
-            return evidence
-        if evidence.get('status') != 'success' or set(evidence.get('names', [])) != set(names):
-            raise ValueError('原生命令未提供本轮全部词典完成凭据')
-        return evidence
+        from client.core.receipts import native_receipt
+        return native_receipt(evidence,names)
 
     def deploy(self, target, policy, session, immediate=False):
         from client.platforms.deploy import execute_platform

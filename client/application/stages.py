@@ -56,6 +56,9 @@ def personal_handlers(ctx: CycleContext, recovery_pending, force_remote, resolut
     def run_dictionaries():
         from client.sync.exchange import exchange
 
+        from client.sync.binding import require_installation
+
+        require_installation(ctx.target, ctx.device_id)
         outcome, _ = exchange(
             ctx.sync_dir,
             ctx.store,

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from client.storage.filesystem import atomic_write
 from client.sync.authorization import fetch_authorized
+from client.sync.binding import require_installation
 from client.sync.commit import commit
 from client.sync.exchange import exchange
 from client.sync.journal import finish, load, save_baseline
@@ -30,7 +31,9 @@ def run_round(
 ):
     binding = [api.config["url"], device, str(target), str(sync_dir)]
     baseline_path, baseline, pending_path, pending = load(state, binding)
-    if files:
+    if not files:
+        require_installation(target, device)
+    else:
         read_phrase(target, device)
     if rotate:
         rotate()
@@ -41,6 +44,7 @@ def run_round(
     # All config conflicts are detected before native commands or uploads.
     with tempfile.TemporaryDirectory(prefix="incoming-", dir=state) as temp:
         store = Path(temp)
+        require_installation(target, device)
         confirmed = receive(remote, device, names, sync_dir, store, baseline, pending)
         # Native export may replace the only local copy of a confirmed
         # intermediate version. Keep its proof across subsequent PATCHes.
@@ -71,6 +75,7 @@ def run_round(
         Path(path).name.removesuffix(".userdb.txt"): encode(data)
         for path, data in outgoing.items()
     }
+    require_installation(target, device)
     acknowledged = commit(
         api,
         remote,

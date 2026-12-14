@@ -13,6 +13,7 @@ from pathlib import Path
 
 from client.core.dictionary_format import component
 from client.core.plans import maintenance
+from client.core.receipts import native_receipt
 from client.native.schedule import DEFAULT_SCHEDULE, read_schedule
 from client.native.scope import NativeScope
 from client.storage.file_lock import lock_exclusive
@@ -239,9 +240,15 @@ class FullNativeSync:
             # Include scoped remote-only names in bootstrap and native completion
             # evidence; command wrappers retain their existing contract.
             expected = expected | native_names(self.target, self.sync_dir)
+        if not expected <= set(names):
+            self.prepare()
+            raise ValueError("原生词典范围在本轮变化，请重新核对授权")
         result = {"status": "running", "mode": "native-all", "names": sorted(expected)}
         atomic_write(session / "result.json", json.dumps(result).encode())
         try:
+            current = self.check(names)
+            if not current <= expected:
+                raise ValueError("原生数据库范围变化，请重新核对授权")
             evidence = self.executor.native(
                 argv=self.argv,
                 deployer=self.deployer,
@@ -252,6 +259,7 @@ class FullNativeSync:
                 session=session,
                 idle_seconds=self.policy["idle_seconds"],
             )
+            native_receipt(evidence, expected)
             if evidence.get("status") == "deferred":
                 result.update(status="deferred", completed_at=time.time())
                 return result

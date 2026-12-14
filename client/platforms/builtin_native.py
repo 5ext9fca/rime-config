@@ -28,6 +28,7 @@ def run(platform, target, sync_dir, device, names, session, idle_seconds, idle_p
     def prepare():ensure(target,sync_dir,device,names,session,platform)
     result=maintain(target,idle_seconds,session,'sync',prepare=prepare,idle_provider=idle_provider)
     if result['status']=='deferred':return result
+    if result['status']!='success':raise ValueError('原生维护未成功')
     exported=snapshots(sync_dir,[device],names)
     for name in names:
         key=f'{device}/{name}.userdb.txt'
