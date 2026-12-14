@@ -1,5 +1,5 @@
 import re
-from client.storage.config_paths import windows_reserved
+from client.core.paths import windows_reserved
 
 def component(value):
     if (not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', value) or '..' in value

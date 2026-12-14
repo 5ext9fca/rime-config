@@ -1,7 +1,7 @@
 """Explicit local deployment test; never enters cloud or dictionary workflows."""
 import json
 from client.config.automation import load as load_automation
-from client.core.scope import load_scope
+from client.config.manifest import load_scope
 from client.maintenance.deployment import deploy
 from client.platforms.platform_execution import get_executor
 from client.providers.third_party import load_config

@@ -16,7 +16,7 @@ import uuid
 from client.storage.snapshots import checked, snapshots
 from client.core.dictionary_format import component
 from client.storage.file_lock import lock_exclusive
-from client.core.scope import load_scope
+from client.config.manifest import load_scope
 from client.storage.filesystem import atomic_write, is_link
 from client.core.plans import maintenance
 from client.platforms.platform_execution import get_executor

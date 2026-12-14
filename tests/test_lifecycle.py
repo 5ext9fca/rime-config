@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from client.application.execution import execute_workflow
 from unittest.mock import Mock, patch
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -151,7 +152,7 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(plan['version'],7)
         handlers={k:Mock(return_value={'status':'success','reason':'ok'}) for k in plans.STAGES_V7}
         handlers['remote-sync'].return_value={'status':'failed','reason':'offline'}
-        result=plans.execute_workflow(plan,handlers)
+        result=execute_workflow(plan,handlers)
         handlers['frontend-deploy'].assert_called_once();handlers['log-cleanup'].assert_called_once()
         plan['steps'].pop()
         with self.assertRaises(ValueError):plans.validate(plan)

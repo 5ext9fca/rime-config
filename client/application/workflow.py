@@ -4,7 +4,7 @@ import contextlib
 import json
 import subprocess
 import sys
-from client.core.scope import PHRASE
+from client.core.manifest import PHRASE
 from client.storage.filesystem import atomic_write
 from client.storage.config_paths import safe_path
 from client.config.paths import existing_target
@@ -15,7 +15,7 @@ def run_cycle(
     args, target, state, device_config_path, force_refresh, force_remote, resolution
 ):
     existing_target(target)
-    from client.core.scope import load_scope
+    from client.config.manifest import load_scope
 
     project_scope = load_scope(args.sync_config)
     config_scope = project_scope["configuration"]
@@ -96,7 +96,8 @@ def run_cycle(
         and (args.device_id or args.rime_sync_dir)
     ):
         raise ValueError("个人词典选项需要启用服务端同步或 --dictionary-store")
-    from client.core.plans import workflow, execute_workflow, dumps
+    from client.core.plans import workflow, dumps
+    from client.application.execution import execute_workflow
     from client.config.paths import platform_key
 
     check = getattr(args, "third_party_check", False)

@@ -26,7 +26,7 @@ from client.storage.config_paths import safe_path
 
 from client.transport.remote_errors import RemoteError, RevisionChanged
 from client.transport.http_transport import request, load_remote
-from client.core.scope import PHRASE, phrase_files
+from client.core.manifest import PHRASE, phrase_files
 from client.core.merge import merge_file, MergeConflict
 from client.transport.wire import encode, decode
 

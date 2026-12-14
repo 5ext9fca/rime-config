@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from client.application.execution import execute_workflow
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,13 +40,13 @@ class PlanTests(unittest.TestCase):
         plan=self.workflow();plan['steps'][0]['requires']=['phrase-apply'];cases.append(plan)
         plan=self.workflow();plan['steps'][0]['extra']='bad';cases.append(plan)
         for plan in cases:
-            with self.assertRaises(ValueError):plans.execute_workflow(plan,handlers)
+            with self.assertRaises(ValueError):execute_workflow(plan,handlers)
         for handler in handlers.values():handler.assert_not_called()
 
     def test_dependency_failure_does_not_block_independent_refresh(self):
         handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V7}
         handlers['remote-sync'].return_value={'status':'failed','reason':'network'}
-        result=plans.execute_workflow(self.workflow(),handlers)
+        result=execute_workflow(self.workflow(),handlers)
         handlers['third-party-refresh'].assert_called_once()
         self.assertEqual(result['steps'][1]['status'],'skipped')
 
@@ -53,7 +54,7 @@ class PlanTests(unittest.TestCase):
         reports = []
         handlers = {key: lambda: {} for key in plans.STAGES_V7}
         with self.assertRaises(ValueError):
-            plans.execute_workflow(self.workflow(), handlers, lambda r: reports.append(copy.deepcopy(r)))
+            execute_workflow(self.workflow(), handlers, lambda r: reports.append(copy.deepcopy(r)))
         self.assertEqual(reports[-1]['steps'][0]['status'], 'failed')
         self.assertEqual(reports[-1]['steps'][1]['status'], 'blocked')
 
@@ -61,7 +62,7 @@ class PlanTests(unittest.TestCase):
         published=[]
         handlers={k:Mock(return_value={'status':'success','reason':'test'}) for k in plans.STAGES_V7}
         handlers['third-party-refresh'].side_effect=OSError('simulated')
-        with self.assertRaises(OSError):plans.execute_workflow(self.workflow(),handlers,publish=lambda r:published.append(copy.deepcopy(r)))
+        with self.assertRaises(OSError):execute_workflow(self.workflow(),handlers,publish=lambda r:published.append(copy.deepcopy(r)))
         self.assertEqual(published[0]['steps'][0]['status'],'pending')
         self.assertEqual(published[-1]['steps'][2]['status'],'failed')
         self.assertEqual(published[-1]['steps'][-1]['status'],'blocked')
