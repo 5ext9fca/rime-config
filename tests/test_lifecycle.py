@@ -93,7 +93,7 @@ class AutomationTests(unittest.TestCase):
         keep=folder/'accepted-original.sqlite3';keep.write_bytes(b'manual');os.utime(keep,(1,1))
         policy={'enabled':True,'interval_seconds':10,'retention_days':30,'keep_minimum':3}
         settings=self.root/'settings.json'
-        settings.write_text(json.dumps({'scope':str(Path(__file__).resolve().parents[1]/'sync-manifest.json')}))
+        settings.write_text(json.dumps({'database':str(database),'scope':str(Path(__file__).resolve().parents[1]/'sync-manifest.json')}))
         backups.backups(database,policy,settings_path=settings,now=time.time())
         auto=list(folder.glob('auto-*.sqlite3'));self.assertEqual(len(auto),6);self.assertTrue(keep.exists())
         new=max(auto,key=lambda p:p.stat().st_mtime)

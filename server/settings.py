@@ -27,17 +27,7 @@ def load(settings_path=None):
         or not 1 <= max_dictionaries <= 1024
     ):
         raise ValueError("Invalid scope expansion policy")
-    if (
-        not isinstance(backup_policy, dict)
-        or set(backup_policy)
-        != {"enabled", "interval_seconds", "retention_days", "keep_minimum"}
-        or type(backup_policy["enabled"]) is not bool
-        or any(
-            type(backup_policy[k]) is not int or backup_policy[k] <= 0
-            for k in ("interval_seconds", "retention_days", "keep_minimum")
-        )
-    ):
-        raise ValueError("Invalid backup policy")
+    validate_backup_policy(backup_policy)
     scope_path = (path.parent / settings["scope"]).resolve()
     load_scope(scope_path)
     users = settings["users"]
@@ -49,3 +39,17 @@ def load(settings_path=None):
         raise ValueError("Invalid users")
     db_path = (path.parent / settings["database"]).resolve()
     return settings, db_path, scope_path
+
+
+def validate_backup_policy(policy):
+    fields = {"enabled", "interval_seconds", "retention_days", "keep_minimum"}
+    if (
+        not isinstance(policy, dict)
+        or set(policy) != fields
+        or type(policy["enabled"]) is not bool
+        or any(
+            type(policy[k]) is not int or policy[k] < 1 for k in fields - {"enabled"}
+        )
+    ):
+        raise ValueError("Invalid backup policy")
+    return policy

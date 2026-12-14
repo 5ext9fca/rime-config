@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 import sqlite3
-from server import devices, backup_worker
+from server.management import devices, backup as backup_worker
 
 
 def main(argv=None):

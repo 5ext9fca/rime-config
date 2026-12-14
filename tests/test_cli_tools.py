@@ -45,14 +45,14 @@ class ToolTests(unittest.TestCase):
                 self.assertEqual(e.exception.code, 2)
 
     def test_backup_commands(self):
-        with patch("server.backup_worker.healthy", return_value=True) as healthy:
+        with patch("server.management.backup.healthy", return_value=True) as healthy:
             self.assertEqual(admin(["backup", "health", "--poll-seconds", "20"]), 0)
             self.assertEqual(healthy.call_args.args[1], 20)
         with (
             patch(
-                "server.backup_worker.tick", return_value={"status": "success"}
+                "server.management.backup.tick", return_value={"status": "success"}
             ) as tick,
-            patch("server.backup_worker.signal.signal"),
+            patch("server.management.backup.signal.signal"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(admin(["backup", "run", "--force"]), 0)

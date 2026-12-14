@@ -134,7 +134,7 @@ class ServerBackupTests(unittest.TestCase):
 
     def test_failure_keeps_previous_and_releases_lease(self):
         first=backup_worker.tick(self.path);manifest=self.root/'backups'/first['manifest'];before=manifest.read_bytes()
-        with patch('server.backups.file_hash',side_effect=OSError('injected disk failure')):
+        with patch('server.backup.snapshot.file_hash',side_effect=OSError('injected disk failure')):
             with self.assertRaises(OSError):backup_worker.tick(self.path,True)
         self.assertEqual(manifest.read_bytes(),before);self.assertFalse(backup_worker.healthy(self.path,60))
         with closing(sqlite3.connect(self.database)) as db, db:self.assertIsNone(db.execute("SELECT * FROM maintenance WHERE key='backup-running'").fetchone())
@@ -163,5 +163,16 @@ class ServerBackupTests(unittest.TestCase):
         valid=[p for p in (self.root/'backups').glob('*.manifest.json') if backups.backup_entry(p)]
         self.assertEqual(len(valid),2)
 
+
+    def test_cleanup_and_age(self):
+        with patch("server.backup.service.prune",side_effect=OSError):
+            result=backup_worker.tick(self.path)
+        self.assertEqual(result["cleanup_error"],"OSError")
+        self.assertTrue(backup_worker.healthy(self.path,60))
+        with closing(sqlite3.connect(next((self.root/"backups").glob("*.sqlite3")))) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM maintenance WHERE key='backup-running'").fetchone())
+        heartbeat=self.root/"backup-worker.json"
+        heartbeat.write_text(json.dumps(dict(result,status="busy",last_success_at=1)))
+        self.assertFalse(backup_worker.healthy(self.path,60))
 
 if __name__=='__main__':unittest.main()
